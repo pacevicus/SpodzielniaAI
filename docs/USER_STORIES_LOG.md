@@ -24,6 +24,7 @@ committed, add the commit hash to the story's *Delivery* list.
 | [US-07](#us-07) | Administrator brands the UI: organisation name, logo (and favicon) and colours | DONE | [13_BRANDING.md](implementation/13_BRANDING.md) · Etap 13 | 2026-10-26 |
 | [US-08](#us-08) | User selects the UI language (Polish or English); the UI reloads in the chosen language | DONE | [14_UI_LANGUAGE.md](implementation/14_UI_LANGUAGE.md) · Etap 14 | 2026-10-26 |
 | [US-09](#us-09) | Administrator and user see AI usage (tokens and estimated cost) per user and for the system, as the basis for a future usage fee | IN PROGRESS | [15_AI_USAGE_MONITORING.md](implementation/15_AI_USAGE_MONITORING.md) · Etap 15 | 2026-11-23 |
+| [US-10](#us-10) | Security officer hardens the anti-distillation shield and makes its cryptography & operating thresholds deployment-parameterized for MIT open source (`shield_seed` + HKDF, keyed hashes/clusters/audit, private lexicons/canaries, key rotation, prod secret enforcement) | PLANNED | [16_SHIELD_HARDENING.md](implementation/16_SHIELD_HARDENING.md) · Etap 16 | 2026-12-22 |
 
 ---
 
@@ -319,4 +320,47 @@ each user and by the whole system, so that a usage fee can be introduced later.
   tokens per model in `/admin/llm`); users see their own usage, the ADMIN panel (with MFA) sees
   all users and the system total; every LLM call counts, grouped by purpose; billing is out of
   scope; counters only, no content.
+- **Delivery:** —
+
+---
+
+## US-10
+
+**Story:** As a security officer (CISO) and platform operator running an MIT-licensed open-source
+deployment I want to close the residual anti-distillation and session-containment gaps **and**
+parameterize the shield's cryptography, lexicons, canary templates and operating points per
+production deployment (Kerckhoffs's Principle), so that full knowledge of the public source code
+cannot be used to reverse hashes, strip watermarks/canaries or evade static thresholds.
+
+- **Source:** CISO review of `docs/WHITE_PAPER_DATA_SECURITY.md` (2026-12-22) and open-source
+  Kerckhoffs review (2026-12-26).
+- **Status:** PLANNED (Etap 16, chunks 16.1–16.11).
+- **Plan:** [docs/implementation/16_SHIELD_HARDENING.md](implementation/16_SHIELD_HARDENING.md)
+- **Refinement decisions (accepted 2026-12-22, extended 2026-12-26):** include `SUPERSEDED` Wiki
+  articles in the coverage budget; add a 3× safety multiplier (ratio capped at 0.95) for `EXPERT`
+  reads of public Wiki articles while keeping in-review and own articles exempt; add a rolling
+  90-day coverage window (40% default); enforce an early coverage/risk/PoW gate before
+  `rag.embed()`; revoke Redis sessions and log out the user in Keycloak IdP on shield lock; add
+  FWER/Bonferroni threshold adjustment to watermark attribution; introduce `shield.seed` with
+  HKDF-SHA256 subkeys (salted with `security.deployment_id`) powering keyed `BLAKE2b` token
+  hashes, seeded `k-means`, HMAC `query_hash`, bounded downward threshold jitter and keyed audit
+  checkpoints; support deployment-private watermark lexicons, canary templates and `previous_keys`
+  rotation; refuse startup in `prod` if required shield secrets are missing or weak.
+- **Acceptance criteria:**
+  1. Reading `SUPERSEDED` Wiki articles spends the reader's coverage budget just like `CANONICAL`.
+  2. `EXPERT` reads of public Wiki articles are capped at 3× the member limits (ratio capped at
+     95%), while `IN_REVIEW` and authored articles stay exempt.
+  3. A multi-month slow sweep exceeding 40% in 90 days triggers `403 security_lock` and
+     `COVERAGE_LOCK` (including on Atlas `covatlas:`).
+  4. Requests already over coverage or failing `HIGH` step-up are refused before `rag.embed()` is
+     called, without double-redeeming a valid PoW solution.
+  5. `AccountLocker.lock` revokes local sessions and invokes Keycloak IdP logout (best-effort).
+  6. Watermark forensic tooling computes FWER-adjusted z-score thresholds based on candidate count.
+  7. Production startup fails closed when `shield.seed`, `watermark_key` or `honeypot_key` is
+     missing or below minimum length (≥ 32 bytes).
+  8. Two deployments running identical MIT code with different `shield.seed` produce distinct
+     Redis token hashes, k-means seeds, `query_hash` HMACs, audit checkpoint MACs and bounded
+     operating thresholds.
+  9. Private watermark lexicons and canary templates override/extend public defaults, and
+     `previous_keys` preserve historical attribution and canary verification across key rotation.
 - **Delivery:** —

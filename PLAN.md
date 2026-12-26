@@ -295,3 +295,22 @@ Rejestr historyjek dodanych poza Etapami 1–6: [docs/USER_STORIES_LOG.md](docs/
 - [ ] 15.5 Frontend: „Zużycie AI” w „Twoje dane” i w konsoli administratora; stany puste/bez ceny/błędu; teksty pl+en; Vitest; scenariusz E2E
 - [ ] 15.6 Przegląd bezpieczeństwa, sekcje etapu, US-09 DONE z hashami commitów
 
+---
+### Etap 16: Utwardzenie tarczy anty-destylacyjnej i parametryzacja kryptograficzna (US-10)
+*Dokumentacja: [docs/implementation/16_SHIELD_HARDENING.md](docs/implementation/16_SHIELD_HARDENING.md)*
+
+*Faza A — Utwardzenie reguł tarczy i sesji*
+- [ ] 16.1 Utwardzenie budżetu pokrycia Wiki: objęcie artykułów `SUPERSEDED` oraz bezpiecznik 3× (limit frakcji max 0,95) dla roli `EXPERT` poza artykułami własnymi i w recenzji; testy jednostkowe i integracyjne
+- [ ] 16.2 Kroczące okno 90-dniowe (`Window.D90`, domyślnie 40%, TTL wiader 91 dni) w `CoverageTracker` (obejmuje także Atlas `covatlas:` oraz `limits["90d"]` w `GET /admin/coverage`); testy z `freezegun` dla powolnego scrapingu wielomiesięcznego
+- [ ] 16.3 Wczesna bramka przed wywołaniem `rag.embed()` w `AntiDistillationGuard` (blokada pokrycia, `CRITICAL` z incydentów i nieopłacone `HIGH` PoW bez zużywania modelu embeddingów oraz bez podwójnego wykorzystania `nonce`)
+- [ ] 16.4 Synchronizacja blokady tarczy (`AccountLocker`) z natychmiastowym unieważnieniem sesji w Redisie i wylogowaniem w Keycloak IdP (`KeycloakAdmin.logout`, best-effort); testy jednostkowe i integracyjne
+- [ ] 16.5 Korekta wielokrotnych porównań (Bonferroni / FWER) w atrybucji znaku wodnego (`fwer_z_threshold` w `shield/watermark.py` oraz nowa komenda CLI `spoldzielnia watermark detect`)
+
+*Faza B — Parametryzacja kryptograficzna dla open source MIT (zasada Kerckhoffsa)*
+- [ ] 16.6 Główny sekret wdrożeniowy `shield.seed` + derywacja podkluczy HKDF-SHA256 (`shield/crypto.py`), sól domenowa `security.deployment_id` (`SecuritySettings` i `WorkerSecuritySettings`, `auth/crypto.py`), montowanie `shield__seed` w `compose.yaml` oraz twarda walidacja startu w `prod` (odmowa startu bez sekretów tarczy ≥ 32 bajty)
+- [ ] 16.7 Kluczowany `BLAKE2b` dla skrótów tokenów w Redisie (`shield/semantic.py`), seedowany z HKDF sferyczny `k-means` (`shield/clusters.py`, `workers/runtime.py`) oraz kluczowany HMAC `query_hash` w audycie (`shield/honeypot.py`)
+- [ ] 16.8 Tajny punkt operacyjny (*Seeded Threshold Jitter*, `shield/thresholds.py`): deterministyczne, ograniczone przesunięcie progów w dół (`threshold_jitter_fraction = 0,15`) per wdrożenie/konto z zachowaniem monotoniczności i bez luzowania limitów operatora
+- [ ] 16.9 Prywatny słownik znaku wodnego (`watermark_lexicon_path`, tryb `merge`/`replace`), prywatne szablony i format kanarków (`honeypot_templates_path`) oraz rotacja kluczy (`watermark_previous_keys`, `honeypot_previous_keys` z `key_id`)
+- [ ] 16.10 Kluczowane punkty kontrolne audytu (`audit/verify.py`, `AuditVerifySettings`, `cli.py`, `api/admin.py::ChainOut`): podpis HMAC dla `(head_id, head_hash)` kluczem spoza PostgreSQL oraz tryb `--anchor` wykrywający obcięcie lub przepisanie logu
+- [ ] 16.11 Aktualizacja `docs/SECURITY_REVIEW.md`, regeneracja OpenAPI (`ChainOut.checkpoint_mac`) i sprawdzenie widoku 90d w panelu admina, sekcje etapu, `US-10` DONE i pełna weryfikacja (`ruff`, `pyright`, `pytest`)
+
