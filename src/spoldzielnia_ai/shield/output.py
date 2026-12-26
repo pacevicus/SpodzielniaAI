@@ -53,11 +53,13 @@ class OutputShield:
         settings: ShieldSettings,
         watermarker: Watermarker | None,
         embedder: Embedder | None = None,
+        *,
+        threshold_key: bytes | None = None,
     ) -> None:
         self._factory = factory
         self._risk = risk
         self._settings = settings
-        self._verifier = OutputVerifier(settings)
+        self._verifier = OutputVerifier(settings, threshold_key=threshold_key)
         self._translation = TranslationCheck(embedder, settings)
         self._watermarker = watermarker
 

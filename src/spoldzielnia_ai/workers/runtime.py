@@ -561,10 +561,11 @@ class WorkerRuntime:
         return False
 
     def refresh_clusters(self, _job: MaintenanceJob, _attempt: int) -> bool:
-        """Topic clusters of the canonical index for the semantic detector (5.3)."""
+        """Topic clusters of the canonical index for the semantic detector (5.3, 16.7)."""
         from redis.asyncio import Redis
 
         from spoldzielnia_ai.shield.clusters import refresh_clusters
+        from spoldzielnia_ai.shield.crypto import ShieldKeys
 
         async def run() -> None:
             redis: Redis = Redis.from_url(self._settings.redis.url())  # pyright: ignore[reportUnknownMemberType]
@@ -572,8 +573,16 @@ class WorkerRuntime:
                 generation = await self._generations().serving()
                 if generation is None:
                     return
+                keys = ShieldKeys.from_settings(
+                    self._settings.shield, self._settings.deployment_id()
+                )
                 repo = CanonicalVectorRepo(self._qdrant(), generation.canonical_collection)
-                await refresh_clusters(repo, redis, self._settings.shield.semantic_clusters)
+                await refresh_clusters(
+                    repo,
+                    redis,
+                    self._settings.shield.semantic_clusters,
+                    seed=keys.cluster_seed if keys is not None else 0,
+                )
             finally:
                 await redis.aclose()
 

@@ -24,7 +24,7 @@ committed, add the commit hash to the story's *Delivery* list.
 | [US-07](#us-07) | Administrator brands the UI: organisation name, logo (and favicon) and colours | DONE | [13_BRANDING.md](implementation/13_BRANDING.md) · Etap 13 | 2026-10-26 |
 | [US-08](#us-08) | User selects the UI language (Polish or English); the UI reloads in the chosen language | DONE | [14_UI_LANGUAGE.md](implementation/14_UI_LANGUAGE.md) · Etap 14 | 2026-10-26 |
 | [US-09](#us-09) | Administrator and user see AI usage (tokens and estimated cost) per user and for the system, as the basis for a future usage fee | IN PROGRESS | [15_AI_USAGE_MONITORING.md](implementation/15_AI_USAGE_MONITORING.md) · Etap 15 | 2026-11-23 |
-| [US-10](#us-10) | Security officer hardens the anti-distillation shield and makes its cryptography & operating thresholds deployment-parameterized for MIT open source (`shield_seed` + HKDF, keyed hashes/clusters/audit, private lexicons/canaries, key rotation, prod secret enforcement) | PLANNED | [16_SHIELD_HARDENING.md](implementation/16_SHIELD_HARDENING.md) · Etap 16 | 2026-12-22 |
+| [US-10](#us-10) | Security officer hardens the anti-distillation shield and makes its cryptography & operating thresholds deployment-parameterized for MIT open source (`shield_seed` + HKDF, keyed hashes/clusters/audit, private lexicons/canaries, key rotation, prod secret enforcement) | DONE | [16_SHIELD_HARDENING.md](implementation/16_SHIELD_HARDENING.md) · Etap 16 | 2026-12-22 |
 
 ---
 
@@ -334,7 +334,7 @@ cannot be used to reverse hashes, strip watermarks/canaries or evade static thre
 
 - **Source:** CISO review of `docs/WHITE_PAPER_DATA_SECURITY.md` (2026-12-22) and open-source
   Kerckhoffs review (2026-12-26).
-- **Status:** PLANNED (Etap 16, chunks 16.1–16.11).
+- **Status:** DONE 2026-12-26 (Etap 16, chunks 16.1–16.11; unit tests 1080/1080 green, integration tests skipped locally because Docker daemon was unreachable).
 - **Plan:** [docs/implementation/16_SHIELD_HARDENING.md](implementation/16_SHIELD_HARDENING.md)
 - **Refinement decisions (accepted 2026-12-22, extended 2026-12-26):** include `SUPERSEDED` Wiki
   articles in the coverage budget; add a 3× safety multiplier (ratio capped at 0.95) for `EXPERT`
@@ -363,4 +363,4 @@ cannot be used to reverse hashes, strip watermarks/canaries or evade static thre
      operating thresholds.
   9. Private watermark lexicons and canary templates override/extend public defaults, and
      `previous_keys` preserve historical attribution and canary verification across key rotation.
-- **Delivery:** —
+- **Delivery:** `1a87724` plan · 16.1–16.11 Wiki `SUPERSEDED`/`EXPERT` 3× coverage, 90d rolling window, pre-embedding gate, Redis + Keycloak logout on shield lock, FWER watermark CLI, `shield.seed` HKDF subkeys, keyed `BLAKE2b`/k-means/`query_hash`, bounded threshold jitter, private lexicons/canaries/`previous_keys`, keyed audit checkpoints, OpenAPI & security review (this commit).

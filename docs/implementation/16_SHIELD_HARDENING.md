@@ -187,19 +187,19 @@ Scenario: private canary templates avoid fixed MIT regex stripping and rotate ke
 ## Chunks
 
 *Phase A — Shield coverage, pre-embed gate, session containment & FWER*
-- [ ] 16.1 Wiki coverage hardening (`api/wiki.py`, `shield/coverage.py`, `core/settings.py`): include `SUPERSEDED` articles in coverage budget; add `expert_coverage_multiplier` (default `3.0`, ratio cap `0.95`) for `EXPERT` reads of public Wiki articles; unit and integration tests for `SUPERSEDED`, `EXPERT` 3× cap, and exemption of `IN_REVIEW` / own articles.
-- [ ] 16.2 Rolling 90-day coverage window (`shield/coverage.py`, `core/settings.py`, `api/admin.py`): add `Window.D90`, `coverage_90d_max = 0.40`, `DAY_TTL = 91d`, `_windows_widen` validation, expose `"90d"` in `GET /admin/coverage` (`CoverageOut.limits`); unit tests with `freezegun` simulating a 4-month slow sweep cut off in month 2 and verifying Atlas (`covatlas:`) inherits the 90-day cap.
-- [ ] 16.3 Pre-embedding gate in `AntiDistillationGuard` (`shield/guard.py`): check coverage lock, incident+coverage `CRITICAL`, and unredeemed `HIGH` step-up before calling `rag.embed(question)` without double-redeeming a valid `X-Shield-PoW`; unit tests asserting `embed` call count is `0` on refused requests and `1` when a valid PoW passes.
-- [ ] 16.4 Shield lock session containment (`shield/locks.py`, `shield/deps.py`): revoke local Redis session families and call `KeycloakAdmin.logout` (best-effort) upon `AccountLocker.lock`; unit and integration tests verifying IdP logout on lock and graceful handling when Keycloak is unavailable.
-- [ ] 16.5 FWER-adjusted watermark attribution (`shield/watermark.py`, `shield/tools.py`, `cli.py`): add `fwer_z_threshold(candidates, alpha)` using `statistics.NormalDist`, add `spoldzielnia watermark detect` CLI command displaying raw `z` and FWER-adjusted threshold, add unit tests for 100 / 1 000 / 10 000 candidates.
+- [x] 16.1 Wiki coverage hardening (`api/wiki.py`, `shield/coverage.py`, `core/settings.py`): include `SUPERSEDED` articles in coverage budget; add `expert_coverage_multiplier` (default `3.0`, ratio cap `0.95`) for `EXPERT` reads of public Wiki articles; unit and integration tests for `SUPERSEDED`, `EXPERT` 3× cap, and exemption of `IN_REVIEW` / own articles.
+- [x] 16.2 Rolling 90-day coverage window (`shield/coverage.py`, `core/settings.py`, `api/admin.py`): add `Window.D90`, `coverage_90d_max = 0.40`, `DAY_TTL = 91d`, `_windows_widen` validation, expose `"90d"` in `GET /admin/coverage` (`CoverageOut.limits`); unit tests with `freezegun` simulating a 4-month slow sweep cut off in month 2 and verifying Atlas (`covatlas:`) inherits the 90-day cap.
+- [x] 16.3 Pre-embedding gate in `AntiDistillationGuard` (`shield/guard.py`): check coverage lock, incident+coverage `CRITICAL`, and unredeemed `HIGH` step-up before calling `rag.embed(question)` without double-redeeming a valid `X-Shield-PoW`; unit tests asserting `embed` call count is `0` on refused requests and `1` when a valid PoW passes.
+- [x] 16.4 Shield lock session containment (`shield/locks.py`, `shield/deps.py`): revoke local Redis session families and call `KeycloakAdmin.logout` (best-effort) upon `AccountLocker.lock`; unit and integration tests verifying IdP logout on lock and graceful handling when Keycloak is unavailable.
+- [x] 16.5 FWER-adjusted watermark attribution (`shield/watermark.py`, `shield/tools.py`, `cli.py`): add `fwer_z_threshold(candidates, alpha)` using `statistics.NormalDist`, add `spoldzielnia watermark detect` CLI command displaying raw `z` and FWER-adjusted threshold, add unit tests for 100 / 1 000 / 10 000 candidates.
 
 *Phase B — Kerckhoffs deployment parameterization (MIT open-source hardening)*
-- [ ] 16.6 Deployment seed (`shield.seed`), HKDF subkey derivation (`shield/crypto.py`), deployment-scoped HKDF salt (`security.deployment_id` on `SecuritySettings` and `WorkerSecuritySettings`, `auth/crypto.py`), `compose.yaml` secret wiring (`shield__seed` for `api` and `worker-core`), and fail-closed `prod` secret guard in `core/settings.py` (refuse boot in `prod` without valid ≥32-byte `shield.seed`, `watermark_key`, `honeypot_key`); unit tests for HKDF domain separation, cross-deployment isolation and `prod` boot failures.
-- [ ] 16.7 Keyed `BLAKE2b` token hashes (`shield/semantic.py`), HKDF-seeded spherical `k-means` (`shield/clusters.py`, `workers/runtime.py`), and HMAC-keyed `query_hash` (`shield/honeypot.py`, `shield/wiring.py`); unit tests verifying different `shield.seed` values produce distinct token hashes, cluster initializations and query hashes while remaining deterministic within one deployment.
-- [ ] 16.8 Secret Operating Point — bounded *Seeded Threshold Jitter* (`shield/thresholds.py`, wired into `coverage.py`, `output_verifier.py`, `semantic.py`, `risk.py`) with `threshold_jitter_fraction = 0.15` (`0.0` disable switch for deterministic tests); property/unit tests guaranteeing monotonicity (`24h <= 7d <= 30d <= 90d`, `elevated < high < critical`) and that jitter never loosens limits above operator ceilings.
-- [ ] 16.9 Private watermark lexicon (`watermark_lexicon_path`, `merge`/`replace`), private canary templates & signature format (`honeypot_templates_path`), and multi-key rotation (`watermark_previous_keys`, `honeypot_previous_keys` with `key_id` tagging); unit tests proving resistance to public-`PAIRS` canonicalization, custom canary format round-trip, and attribution/verification across rotated keys.
-- [ ] 16.10 Keyed audit checkpoints (`audit/verify.py`, `core/settings.py::AuditVerifySettings`, `cli.py`, `api/admin.py::ChainOut`): HMAC checkpoint signing over `(head_id, head_hash)` using `audit_checkpoint_key` (out of Postgres) plus `--anchor` verification mode; unit tests for valid anchoring, truncation detection and rewrite detection.
-- [ ] 16.11 Security review update (`docs/SECURITY_REVIEW.md`), OpenAPI & frontend schema regeneration (`npm run gen:api` for `ChainOut.checkpoint_mac` and 90d admin view check), stage completion sections in this file, `US-10` DONE in `docs/USER_STORIES_LOG.md`, full verification (`ruff`, `pyright`, `pytest`). *(Updating `docs/WHITE_PAPER_DATA_SECURITY*.md` stays deferred until explicit owner instruction.)*
+- [x] 16.6 Deployment seed (`shield.seed`), HKDF subkey derivation (`shield/crypto.py`), deployment-scoped HKDF salt (`security.deployment_id` on `SecuritySettings` and `WorkerSecuritySettings`, `auth/crypto.py`), `compose.yaml` secret wiring (`shield__seed` for `api` and `worker-core`), and fail-closed `prod` secret guard in `core/settings.py` (refuse boot in `prod` without valid ≥32-byte `shield.seed`, `watermark_key`, `honeypot_key`); unit tests for HKDF domain separation, cross-deployment isolation and `prod` boot failures.
+- [x] 16.7 Keyed `BLAKE2b` token hashes (`shield/semantic.py`), HKDF-seeded spherical `k-means` (`shield/clusters.py`, `workers/runtime.py`), and HMAC-keyed `query_hash` (`shield/honeypot.py`, `shield/wiring.py`); unit tests verifying different `shield.seed` values produce distinct token hashes, cluster initializations and query hashes while remaining deterministic within one deployment.
+- [x] 16.8 Secret Operating Point — bounded *Seeded Threshold Jitter* (`shield/thresholds.py`, wired into `coverage.py`, `output_verifier.py`, `semantic.py`, `risk.py`) with `threshold_jitter_fraction = 0.15` (`0.0` disable switch for deterministic tests); property/unit tests guaranteeing monotonicity (`24h <= 7d <= 30d <= 90d`, `elevated < high < critical`) and that jitter never loosens limits above operator ceilings.
+- [x] 16.9 Private watermark lexicon (`watermark_lexicon_path`, `merge`/`replace`), private canary templates & signature format (`honeypot_templates_path`), and multi-key rotation (`watermark_previous_keys`, `honeypot_previous_keys` with `key_id` tagging); unit tests proving resistance to public-`PAIRS` canonicalization, custom canary format round-trip, and attribution/verification across rotated keys.
+- [x] 16.10 Keyed audit checkpoints (`audit/verify.py`, `core/settings.py::AuditVerifySettings`, `cli.py`, `api/admin.py::ChainOut`): HMAC checkpoint signing over `(head_id, head_hash)` using `audit_checkpoint_key` (out of Postgres) plus `--anchor` verification mode; unit tests for valid anchoring, truncation detection and rewrite detection.
+- [x] 16.11 Security review update (`docs/SECURITY_REVIEW.md`), OpenAPI & frontend schema regeneration (`npm run gen:api` for `ChainOut.checkpoint_mac` and 90d admin view check), stage completion sections in this file, `US-10` DONE in `docs/USER_STORIES_LOG.md`, full verification (`ruff`, `pyright`, `pytest`). *(Updating `docs/WHITE_PAPER_DATA_SECURITY*.md` stays deferred until explicit owner instruction.)*
 
 ## Risks and notes
 
@@ -209,3 +209,50 @@ Scenario: private canary templates avoid fixed MIT regex stripping and rotate ke
 - **Keycloak logout is best-effort:** if Keycloak is unreachable when a shield lock commits, the user is still immediately blocked in PostgreSQL (`423`) and local Redis sessions are dropped; an admin alert fires so the operator can verify IdP sessions.
 - **Test determinism vs. production jitter:** existing unit/integration tests that assert exact boundary counts should set `shield.threshold_jitter_fraction = 0.0` in test fixtures, while dedicated chunk `16.8` tests verify the live jittered behaviour.
 - **MinIO least-privilege credentials & external KMS (Vault Transit):** intentionally kept outside Stage 16 as a dedicated infrastructure hardening stage.
+
+## Implementation
+
+| Chunk | Where |
+|---|---|
+| 16.1 Wiki coverage hardening | `api/wiki.py::get_article` meters all `PUBLIC_STATUSES` (`CANONICAL` and `SUPERSEDED`) when `not is_author` and applies `shield.expert_coverage_multiplier` (default `3.0`, ratio cap `0.95`) for `EXPERT+MFA` readers (skipping `watermark_wiki`). `shield/coverage.py` (`limit_multiplier` on `status`/`admit`/`check`). |
+| 16.2 Rolling 90-day window | `shield/coverage.py` (`Window.D90`, `DAY_TTL = 91d`, `SEVERITY`, `CoverageExceeded.account_locked`), `core/settings.py` (`coverage_90d_max = 0.40`, `_windows_widen`), `api/admin.py` (`CoverageOut.limits["90d"]`). Inherited automatically by Atlas (`atlas/coverage.py`). |
+| 16.3 Pre-embedding gate | `shield/risk.py::RiskEngine.assess_pre`, `shield/guard.py::AntiDistillationGuard.ask` (checks coverage lock, pre-embedding `CRITICAL`, and unchallenged `HIGH` step-up before `rag.embed()`, tracking `step_up_passed` so PoW is redeemed once). |
+| 16.4 Lock session containment | `shield/locks.py::AccountLocker` (`revoke_sessions` + `idp_logout` post-commit inside independent error guards), wired in `shield/deps.py::get_locker` to `SessionStore.delete_user_families` and `KeycloakAdmin.logout`. |
+| 16.5 FWER watermark attribution | `shield/watermark.py::fwer_z_threshold` (stdlib `statistics.NormalDist`) and `attributed(..., fwer_alpha=..., candidate_count=...)`; CLI `spoldzielnia watermark detect` in `shield/tools.py` + `cli.py`. |
+| 16.6 Deployment seed & `prod` guard | `core/crypto.py` (`derive_deployment_key`, `resolve_deployment_id`, `key_fingerprint`), `shield/crypto.py` (`ShieldKeys`), `auth/crypto.py` (`derive_key(..., deployment_id=...)`), `main.py`, `core/settings.py` (`shield.seed`, `security.deployment_id`, `prod` ≥32-char secret check), `compose.yaml`, `infra/scripts/init-secrets.sh`. |
+| 16.7 Keyed hashes & seeded clusters | `shield/semantic.py` (keyed `BLAKE2b` `token_hashes`), `shield/clusters.py` + `workers/runtime.py` (`refresh_clusters(..., seed=keys.cluster_seed)`), `shield/honeypot.py` (HMAC `query_hash`), wired in `shield/wiring.py`. |
+| 16.8 Secret Operating Point | `shield/thresholds.py` (`jitter_down`, `effective_coverage_ratios`, `effective_verbatim_limits`, `effective_semantic_min_queries`, `effective_risk_levels`), wired into `coverage.py`, `output_verifier.py`, `output.py`, `semantic.py`, `risk.py`, `shield/deps.py`, `shield/wiring.py`, `atlas/coverage.py`. |
+| 16.9 Private lexicons, canaries & rotation | `shield/watermark.py` (`load_lexicon`, `previous_keys`, `Attribution.key_id`), `shield/honeypot.py` (`CanarySpec`, `load_canary_spec` with MAC round-trip validation, `signing_keys`, `find_signatures_with_keys`), `core/settings.py`. |
+| 16.10 Keyed audit checkpoints | `audit/verify.py` (`checkpoint_mac`, `parse_anchor`, anchor verification in `check_chain`/`verify_chain`), `core/settings.py` (`AuditVerifySettings.checkpoint_key`, `Settings.audit_checkpoint_key`), `cli.py` (`audit-verify --anchor`), `api/admin.py` (`ChainOut.checkpoint_mac`). |
+| 16.11 OpenAPI & docs | Regenerated `frontend/openapi.json` and `frontend/src/lib/api-schema.d.ts`; updated `docs/SECURITY_REVIEW.md`, `PLAN.md`, `docs/USER_STORIES_LOG.md`. |
+
+## Changes against the plan
+
+- **HKDF helper placed in `core/crypto.py` (re-exported by `shield/crypto.py`).** Importing
+  `shield.crypto` from `core/settings.py` broke the `import-linter` contract forbidding
+  `llm.playground`/`llm.probes` from transitively importing `spoldzielnia_ai.shield`. Keeping
+  pure `derive_deployment_key`, `resolve_deployment_id` and `key_fingerprint` in `core/crypto.py`
+  keeps both `import-linter` contracts intact (`2 kept, 0 broken`).
+- **IEEE-754 rounding in `effective_coverage_ratios`.** `0.15 * 3.0` evaluates to
+  `0.44999999999999996` in float64, tripping at exactly 45%; rounding `base * limit_multiplier`
+  to 10 decimal places preserves exact inclusive boundaries.
+- **Canary regex load-time check strengthened.** `load_canary_spec` verifies not only 4 regex
+  capture groups, but a full `find_signatures` HMAC round-trip, rejecting wrong capture-group
+  ordering immediately on startup.
+- **Direct Redis session revocation uses `SessionStore.delete_user_families`.** `revoke_user` is
+  a thin wrapper on `SessionManager`, so `shield/deps.py` wires `SessionStore.delete_user_families`
+  directly without needing an OIDC client in `get_locker`.
+
+## Tests
+
+- `ruff format --check` / `ruff check src/ tests/`: **clean (0 errors)**.
+- `pyright` (strict): **0 errors, 0 warnings, 0 informations**.
+- `lint-imports`: **2 kept, 0 broken**.
+- Full unit suite (`pytest tests/unit/`): **1080 passed, 0 failed** (including 20 new tests in
+  `tests/unit/test_shield_hardening.py` covering `16.1`–`16.10`, `test_deploy_config.py`, and
+  `test_committed_openapi_schema_is_current`).
+- Frontend (`npm run lint && npm run typecheck && npx vitest run src/components/admin/admin.test.tsx`):
+  **clean, 8/8 passed**.
+- Integration suite (`tests/integration/test_shield_hardening.py` and existing shield integration
+  tests): **15 skipped (`Docker daemon not reachable`)** — environmental; run on a host with
+  Docker running to execute the container-backed assertions.

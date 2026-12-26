@@ -169,22 +169,43 @@ class AntiDistillationGuard:
         s = self._settings
         user = asker.user_id
         request_id = uuid7()
-        query = await self.rag.embed(question)
-        intent = extraction_intent(question)
-        if intent:
-            await self.incidents.add(user, s.extraction_intent_penalty)
-        semantic = await self.semantic.observe(user, question, query.vector)
+        # Pre-embedding gate (Stage 16, chunk 16.3): refuse over-coverage, CRITICAL and
+        # unchallenged HIGH accounts before spending embedding compute.
         coverage = await self.coverage.check(user)
         if coverage.level == CoverageLevel.LOCK:
             try:
                 await self.coverage.refuse(user, coverage)
             except CoverageExceeded as exc:
                 raise ShieldBlocked(**_kwargs(coverage_refusal(exc))) from None
+        intent = extraction_intent(question)
+        if intent:
+            await self.incidents.add(user, s.extraction_intent_penalty)
+        coverage_summary: dict[str, JsonValue] = {
+            w.value: round(r, 4) for w, r in coverage.ratio_by_window.items()
+        }
+        pre = await self.risk.assess_pre(user, coverage)
+        pre_features: dict[str, JsonValue] = {
+            **pre.to_json(),
+            "coverage": coverage_summary,
+            "extraction_intent": list(intent),
+            "pre_embed": True,
+        }
+        if pre.level == RiskLevel.CRITICAL:
+            await self.locker.lock(user, "risk_critical", EventType.SHIELD_DECISION, pre_features)
+            log.warning("shield.critical", user_id=str(user), score=pre.score)
+            raise ShieldBlocked(**_kwargs(security_lock()))
+        step_up_passed = False
+        if pre.level == RiskLevel.HIGH:
+            await self._step_up(asker, pow_solution, request_id, pre_features)
+            step_up_passed = True
+
+        query = await self.rag.embed(question)
+        semantic = await self.semantic.observe(user, question, query.vector)
         assessment = await self.risk.assess(user, coverage, semantic)
         features: dict[str, JsonValue] = {
             **assessment.to_json(),
             "semantic": semantic.features.to_json(),
-            "coverage": {w.value: round(r, 4) for w, r in coverage.ratio_by_window.items()},
+            "coverage": coverage_summary,
             "extraction_intent": list(intent),
         }
 
@@ -192,7 +213,7 @@ class AntiDistillationGuard:
             await self.locker.lock(user, "risk_critical", EventType.SHIELD_DECISION, features)
             log.warning("shield.critical", user_id=str(user), score=assessment.score)
             raise ShieldBlocked(**_kwargs(security_lock()))
-        if assessment.level == RiskLevel.HIGH:
+        if assessment.level == RiskLevel.HIGH and not step_up_passed:
             await self._step_up(asker, pow_solution, request_id, features)
 
         locale = asker.locale

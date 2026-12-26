@@ -131,7 +131,8 @@ secrets:
   llm_api_key: { file: ./secrets/llm_api_key }
   # Key-encryption key of the private zone (core.crypto). Back it up separately from the DB.
   kek: { file: ./secrets/kek }
-  # Anti-distillation shield (Stage 5): canary signatures, answer watermarks.
+  # Anti-distillation shield (Stage 5 & Stage 16): master deployment seed, canaries, watermarks.
+  shield_seed: { file: ./secrets/shield_seed }
   honeypot_key: { file: ./secrets/honeypot_key }
   watermark_key: { file: ./secrets/watermark_key }
 
@@ -341,6 +342,7 @@ services:
       SPOLDZIELNIA_LLM__EGRESS_PROXY_URL: http://llm-egress:3128
       # Trust X-Forwarded-* only from the proxy's network.
       SPOLDZIELNIA_FORWARDED_ALLOW_IPS: 172.30.1.0/24
+      SPOLDZIELNIA_SECURITY__DEPLOYMENT_ID: ${SITE_DOMAIN:-spoldzielnia.localhost}
       SPOLDZIELNIA_SECURITY__ALLOWED_ORIGINS: '["https://${SITE_DOMAIN:-spoldzielnia.localhost}"]'
       SPOLDZIELNIA_OIDC__ISSUER: https://auth.${SITE_DOMAIN:-spoldzielnia.localhost}/realms/spoldzielnia
       SPOLDZIELNIA_OIDC__REDIRECT_URI: https://${SITE_DOMAIN:-spoldzielnia.localhost}/api/auth/callback
@@ -355,6 +357,7 @@ services:
       - { source: qdrant_api_key, target: qdrant__api_key }
       - { source: minio_root_password, target: s3__secret_key }
       - { source: llm_api_key, target: llm__api_key }
+      - { source: shield_seed, target: shield__seed }
       - { source: honeypot_key, target: shield__honeypot_key }
       - { source: watermark_key, target: shield__watermark_key }
       - internal_ca
@@ -486,6 +489,7 @@ services:
       minio: { condition: service_healthy }
     environment:
       <<: [*app-env, *llm-env, *qdrant-env]
+      SPOLDZIELNIA_SECURITY__DEPLOYMENT_ID: ${SITE_DOMAIN:-spoldzielnia.localhost}
       SPOLDZIELNIA_LLM__EGRESS_PROXY_URL: http://llm-egress:3128
     volumes:
       - models:/models:ro
@@ -493,6 +497,7 @@ services:
       - { source: pg_app_password, target: db__app_password }
       - { source: redis_password, target: redis__password }
       - { source: kek, target: security__kek }
+      - { source: shield_seed, target: shield__seed }
       - { source: llm_api_key, target: llm__api_key }
       - { source: qdrant_api_key, target: qdrant__api_key }
       # TODO(2.1 follow-up): scoped MinIO service account instead of the root credentials.

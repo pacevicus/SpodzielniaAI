@@ -131,8 +131,9 @@ def create_app(
     app.state.keycloak_admin = keycloak_admin
     app.state.qdrant = qdrant
     session_secret = settings.security.session_secret.get_secret_value()
-    app.state.token_sealer = TokenSealer(derive_key(session_secret, "redis-tokens"))
-    csrf_tokens = CsrfTokens(derive_key(session_secret, "csrf"))
+    dep_salt = settings.security.deployment_id
+    app.state.token_sealer = TokenSealer(derive_key(session_secret, "redis-tokens", dep_salt))
+    csrf_tokens = CsrfTokens(derive_key(session_secret, "csrf", dep_salt))
     app.state.csrf_tokens = csrf_tokens
     app.state.audit_sink = DbAuditSink(app.state)
     app.state.cipher = EnvelopeCipher(StaticKeyProvider(settings.security.kek.get_secret_value()))

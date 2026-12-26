@@ -929,6 +929,17 @@
             "title": "Breaks",
             "type": "array"
           },
+          "checkpoint_mac": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checkpoint Mac"
+          },
           "head_hash": {
             "title": "Head Hash",
             "type": "string"
@@ -7448,7 +7459,7 @@
     },
     "/admin/audit-log/verify": {
       "get": {
-        "description": "Re-compute the hash chain (1.4). Anchor ``head_id``/``head_hash`` outside the system.",
+        "description": "Re-compute the hash chain (1.4, 16.10). Anchor head/MAC outside the system.",
         "operationId": "audit_log_verify_admin_audit_log_verify_get",
         "responses": {
           "200": {

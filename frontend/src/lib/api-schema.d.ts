@@ -124,7 +124,7 @@ export interface paths {
         };
         /**
          * Audit Log Verify
-         * @description Re-compute the hash chain (1.4). Anchor ``head_id``/``head_hash`` outside the system.
+         * @description Re-compute the hash chain (1.4, 16.10). Anchor head/MAC outside the system.
          */
         get: operations["audit_log_verify_admin_audit_log_verify_get"];
         put?: never;
@@ -2354,6 +2354,8 @@ export interface components {
         ChainOut: {
             /** Breaks */
             breaks: components["schemas"]["ChainBreakOut"][];
+            /** Checkpoint Mac */
+            checkpoint_mac?: string | null;
             /** Head Hash */
             head_hash: string;
             /** Head Id */

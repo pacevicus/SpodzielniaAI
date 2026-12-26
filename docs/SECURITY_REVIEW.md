@@ -236,6 +236,26 @@ P1–P9 of `docs/implementation/10_MODEL_PROVIDERS_API.md` and their proof:
 - **Accepted:** the counters are not RLS-protected (see *Changes against the plan* in the stage
   file). Their isolation is the API filter and the ADMIN + MFA gate.
 
+## Stage 16 additions (shield hardening & Kerckhoffs parameterization, US-10)
+
+| Control | Proof |
+|---|---|
+| R1 Rolling 90-day coverage cap (`Window.D90`, 40% default, 91d HLL buckets) stops multi-month slow sweeps across Wiki, RAG and Visual Atlas (`covatlas:`); exposed in `GET /admin/coverage` | `unit/test_shield_hardening.py::test_90d_window_cuts_off_multi_month_slow_sweep`, `::test_atlas_prefix_inherits_90d_window`, `::test_coverage_90d_must_not_shrink_below_30d`; `integration/test_shield_hardening.py` (Docker daemon unavailable locally) |
+| R2 `SUPERSEDED` Wiki articles spend standard coverage; `EXPERT + MFA` reads of public Wiki articles are bounded by a 3× safety multiplier (ratio capped at 0.95) while `IN_REVIEW` and authored articles remain exempt | `unit/test_shield_hardening.py::test_expert_3x_safety_cap_allows_normal_work_and_caps_at_95_percent`, `::test_wiki_get_article_meters_superseded_and_applies_3x_for_expert` |
+| R3 Pre-embedding gate in `AntiDistillationGuard`: over-coverage, `CRITICAL` risk and unchallenged `HIGH` requests are refused before `rag.embed()` is called; valid PoW is redeemed once | `unit/test_shield_hardening.py::test_pre_embed_gate_skips_embed_when_high_without_pow_and_does_not_double_redeem`, `::test_pre_embed_gate_skips_embed_when_critical_or_over_coverage` |
+| R4 Shield lock revokes local Redis session families (`SessionStore.delete_user_families`) and invokes `KeycloakAdmin.logout` (best-effort; IdP outages never prevent the Postgres lock) | `unit/test_shield_hardening.py::test_account_locker_revokes_sessions_and_logs_out_idp`, `::test_account_locker_succeeds_even_when_idp_is_unreachable` |
+| R5 FWER / Bonferroni multiple-testing adjustment (`fwer_z_threshold`) prevents false attribution over large member rosters; exposed in `spoldzielnia watermark detect` | `unit/test_shield_hardening.py::test_fwer_z_threshold_scales_with_candidate_population` |
+| R6 Deployment-parameterized cryptography (`shield.seed` + HKDF-SHA256 salted with `security.deployment_id` in `core/crypto.py` / `shield/crypto.py`); `prod` refuses to start without ≥32-char `shield.seed`, `watermark_key` and `honeypot_key` | `unit/test_shield_hardening.py::test_shield_keys_domain_and_deployment_separation`, `::test_prod_refuses_to_boot_without_or_with_weak_shield_secrets`; `unit/test_guard.py::test_import_linter_contract_holds` |
+| R7 Keyed `BLAKE2b` token hashes in Redis (`shield/semantic.py`), HKDF-seeded spherical `k-means` (`shield/clusters.py`, `workers/runtime.py`), and HMAC `query_hash` (`shield/honeypot.py`) | `unit/test_shield_hardening.py::test_keyed_token_hashes_seeded_kmeans_and_hmac_query_hash` |
+| R8 Secret Operating Point (*Seeded Threshold Jitter*, `shield/thresholds.py`): bounded downward shifts preserve monotonicity (`24h <= 7d <= 30d <= 90d`, `elevated < high < critical`) and never loosen operator ceilings | `unit/test_shield_hardening.py::test_threshold_jitter_never_loosens_and_preserves_monotonicity` |
+| R9 Private watermark lexicon (`watermark_lexicon_path`) defeats MIT `PAIRS` canonicalization; private canary templates (`honeypot_templates_path`) avoid hardcoded `PSZ-` regexes with load-time round-trip validation; `previous_keys` preserve historical attribution and verification across key rotation | `unit/test_shield_hardening.py::test_private_watermark_lexicon_survives_public_mit_canonicalizer_and_key_rotation`, `::test_private_canary_templates_avoid_default_regex_and_verify_rotated_keys` |
+| R10 Out-of-database HMAC audit checkpoints (`checkpoint_mac` in `ChainOut` and `spoldzielnia audit-verify --anchor`) detect both tail truncation and post-compromise chain rewrites | `unit/test_shield_hardening.py::test_audit_checkpoint_mac_and_anchor_detect_truncation_and_rewrite`, `::test_admin_audit_log_verify_returns_keyed_checkpoint_mac`; `unit/test_security_headers.py::test_committed_openapi_schema_is_current` |
+
+- **Accepted:** rotating `shield.seed` cools down Redis template matching (7d expiry) and starts a
+  new `query_hash` / `audit_checkpoint_key` epoch; anchor the final old-key checkpoint first.
+- **Accepted:** `integration/test_shield_hardening.py` was written and typechecked, but skipped
+  during local verification because the Docker daemon was not running; run it on a Docker host.
+
 ## Accepted risks
 
 Every entry is the reason a scanner is told to stay quiet. Re-check each entry when its trigger changes.

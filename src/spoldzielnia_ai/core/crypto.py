@@ -24,10 +24,13 @@ import os
 import struct
 from dataclasses import dataclass
 from typing import IO, TYPE_CHECKING, Protocol
+from urllib.parse import urlsplit
 from uuid import UUID  # noqa: TC003 - used in signatures at runtime by callers
 
 from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -43,6 +46,37 @@ _PREFIX = 8
 
 def row_aad(table: str, row_id: UUID, owner_id: UUID) -> str:
     return f"{table}:{row_id}:{owner_id}"
+
+
+def resolve_deployment_id(deployment_id: str | None, fallback_url: str | None = None) -> str:
+    """Normalised deployment identifier used as HKDF salt (Stage 16, chunk 16.6)."""
+    if deployment_id is not None and deployment_id.strip():
+        return deployment_id.strip().lower()
+    if fallback_url:
+        parts = urlsplit(fallback_url.strip())
+        if parts.scheme and parts.netloc:
+            return f"{parts.scheme.lower()}://{parts.netloc.lower()}"
+        if parts.netloc:
+            return parts.netloc.lower()
+    return "default"
+
+
+def key_fingerprint(purpose: str, key: bytes) -> str:
+    """Short stable identifier of a key (for rotation/forensics; never exposes key bytes)."""
+    return hashlib.sha256(f"{purpose}-key-id|".encode() + key).hexdigest()[:12]
+
+
+def derive_deployment_key(seed: bytes, deployment_id: str, purpose: str, length: int = 32) -> bytes:
+    """HKDF-SHA256 subkey scoped to one ``deployment_id`` and ``purpose`` (Stage 16, R6)."""
+    if not seed:
+        raise ValueError("deployment seed is empty")
+    hkdf = HKDF(
+        algorithm=hashes.SHA256(),
+        length=length,
+        salt=f"spoldzielnia-ai|{deployment_id}".encode(),
+        info=f"spoldzielnia/shield/{purpose}".encode(),
+    )
+    return hkdf.derive(seed)
 
 
 class KeyProvider(Protocol):

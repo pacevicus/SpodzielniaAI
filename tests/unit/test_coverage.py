@@ -46,7 +46,12 @@ async def test_records_unique_blocks_per_window() -> None:
 
     status = await tracker.check(user)
 
-    assert status.ratio_by_window == {Window.H24: 0.01, Window.D7: 0.01, Window.D30: 0.01}
+    assert status.ratio_by_window == {
+        Window.H24: 0.01,
+        Window.D7: 0.01,
+        Window.D30: 0.01,
+        Window.D90: 0.01,
+    }
     assert status.usage[Window.D7].articles == 2
     assert status.level == CoverageLevel.OK
     assert (await tracker.check(uuid4())).usage[Window.D7].blocks == 0  # per account

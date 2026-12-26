@@ -24,10 +24,15 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import math
 import re
+import statistics
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from pathlib import Path
+from typing import TYPE_CHECKING, Literal, cast
+
+from spoldzielnia_ai.shield.crypto import key_fingerprint
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -347,28 +352,131 @@ class Attribution:
     z: float
     agree: int
     slots: int
+    key_id: str | None = None
+
+
+def fwer_z_threshold(candidates: int, alpha: float = 0.001, *, floor: float = 4.0) -> float:
+    """Bonferroni / FWER-adjusted one-sided z-score threshold for ``candidates`` accounts
+    (Stage 16, chunk 16.5, R5). Never drops below ``floor``."""
+    if not 0.0 < alpha < 1.0:
+        raise ValueError("alpha must be in (0, 1)")
+    n = max(candidates, 1)
+    p = 1.0 - alpha / n
+    computed = statistics.NormalDist().inv_cdf(p)
+    return max(floor, computed)
+
+
+def _validate_pairs(pairs: Sequence[tuple[str, str]], label: str) -> tuple[tuple[str, str], ...]:
+    cleaned: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for pair in pairs:
+        if len(pair) != 2:
+            raise ValueError(f"watermark lexicon ({label}): every entry must be a 2-element pair")
+        a, b = pair[0].strip().lower(), pair[1].strip().lower()
+        if not a or not b or a == b:
+            raise ValueError(f"watermark lexicon ({label}): invalid pair {pair!r}")
+        for form in (a, b):
+            if re.search(r"\d", form):
+                raise ValueError(f"watermark lexicon ({label}): digits forbidden in {form!r}")
+            if form in seen:
+                raise ValueError(f"watermark lexicon ({label}): duplicate form {form!r}")
+            seen.add(form)
+        cleaned.append((a, b))
+    forms = sorted(seen)
+    for form in forms:
+        for other in forms:
+            if other != form and re.search(rf"(?<!\w){re.escape(other)}(?!\w)", form):
+                raise ValueError(
+                    f"watermark lexicon ({label}): overlapping forms {other!r} and {form!r}"
+                )
+    return tuple(cleaned)
+
+
+def load_lexicon(
+    path: str | Path, mode: Literal["merge", "replace"] = "merge"
+) -> dict[str, _Table]:
+    """Load and validate a deployment-private watermark lexicon JSON (Stage 16, chunk 16.9)."""
+    loaded: object = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(loaded, dict):
+        raise ValueError("watermark lexicon JSON must be an object with 'pl'/'en' keys")
+    raw = cast("dict[str, object]", loaded)
+    out: dict[str, _Table] = {}
+    defaults = {"pl": (PAIRS, ""), "en": (PAIRS_EN, "en:")}
+    for lang, (base_pairs, prefix) in defaults.items():
+        extra_raw = raw.get(lang)
+        extra: list[tuple[str, str]] = []
+        if extra_raw is not None:
+            if not isinstance(extra_raw, list):
+                raise ValueError(f"watermark lexicon '{lang}' must be a list of pairs")
+            for item in cast("list[object]", extra_raw):
+                if not isinstance(item, list):
+                    raise ValueError(f"watermark lexicon '{lang}': invalid pair {item!r}")
+                pair_items = cast("list[object]", item)
+                if len(pair_items) != 2:
+                    raise ValueError(f"watermark lexicon '{lang}': invalid pair {item!r}")
+                extra.append((str(pair_items[0]), str(pair_items[1])))
+        if mode == "replace" and extra:
+            combined = _validate_pairs(extra, lang)
+        elif extra:
+            combined = _validate_pairs([*base_pairs, *extra], lang)
+        else:
+            combined = base_pairs
+        out[lang] = _Table.build(combined, prefix)
+    pl_forms = set(out["pl"].slot_of)
+    en_forms = set(out["en"].slot_of)
+    overlap = pl_forms & en_forms
+    if overlap:
+        raise ValueError(f"watermark lexicon: forms shared by pl and en: {sorted(overlap)[:5]}")
+    return out
 
 
 class Watermarker:
-    def __init__(self, key: bytes) -> None:
+    def __init__(
+        self,
+        key: bytes,
+        *,
+        previous_keys: Sequence[bytes] = (),
+        tables: dict[str, _Table] | None = None,
+    ) -> None:
         if not key:
             raise ValueError("watermark key is empty")
         self._key = key
+        self._previous_keys = tuple(k for k in previous_keys if k and k != key)
+        self._tables = tables or TABLES
+
+    @property
+    def key_id(self) -> str:
+        return key_fingerprint("watermark", self._key)
 
     @classmethod
     def from_settings(cls, settings: ShieldSettings) -> Watermarker | None:
         key = settings.watermark_key
         if key is None or not key.get_secret_value().strip():
             return None
-        return cls(key.get_secret_value().strip().encode())
+        current = key.get_secret_value().strip().encode()
+        previous = [
+            k.get_secret_value().strip().encode()
+            for k in settings.watermark_previous_keys
+            if k.get_secret_value().strip()
+        ]
+        tables = (
+            load_lexicon(settings.watermark_lexicon_path, settings.watermark_lexicon_mode)
+            if settings.watermark_lexicon_path
+            else None
+        )
+        return cls(current, previous_keys=previous, tables=tables)
+
+    @staticmethod
+    def _bit_for(key: bytes, user_id: UUID, slot: str) -> int:
+        digest = hmac.new(key, f"{user_id}|{slot}".encode(), hashlib.sha256).digest()
+        return digest[0] & 1
 
     def bit(self, user_id: UUID, slot: str) -> int:
-        digest = hmac.new(self._key, f"{user_id}|{slot}".encode(), hashlib.sha256).digest()
-        return digest[0] & 1
+        return self._bit_for(self._key, user_id, slot)
 
     def apply(self, text: str, user_id: UUID, language: str = "pl") -> str:
         """``text`` with the account's variants of ``language``'s slots (Polish by default)."""
-        table = TABLES[language]
+        table = self._tables[language]
         bullet = "-*"[self.bit(user_id, "bullet")]
         numbering = ".)"[self.bit(user_id, "numbering")]
 
@@ -388,13 +496,12 @@ class Watermarker:
             out.append(piece)
         return "".join(out)
 
-    @staticmethod
-    def observations(text: str) -> dict[str, int]:
+    def observations(self, text: str) -> dict[str, int]:
         """Slot → majority variant used in ``text`` (ties and absent slots left out). Both
         languages' slots are observed: a text does not say which one it was written in."""
         counts: dict[str, list[int]] = {}
         editable = " \n".join(piece for ok, piece in _segments(text) if ok)
-        for table in TABLES.values():
+        for table in self._tables.values():
             for m in table.forms.finditer(editable):
                 pair, variant = table.slot_of[m.group(1).lower()]
                 counts.setdefault(table.slot(pair), [0, 0])[variant] += 1
@@ -403,17 +510,38 @@ class Watermarker:
                 counts.setdefault(slot, [0, 0])[symbols.index(m.group(2))] += 1
         return {slot: int(c[1] > c[0]) for slot, c in counts.items() if c[0] != c[1]}
 
-    def score(self, text: str, user_id: UUID) -> Attribution:
-        seen = self.observations(text)
-        agree = sum(1 for slot, variant in seen.items() if self.bit(user_id, slot) == variant)
+    def _score_seen(self, seen: dict[str, int], user_id: UUID, key: bytes) -> Attribution:
+        agree = sum(
+            1 for slot, variant in seen.items() if self._bit_for(key, user_id, slot) == variant
+        )
         n = len(seen)
         z = (agree - n / 2) / math.sqrt(n / 4) if n else 0.0
-        return Attribution(user_id, z, agree, n)
+        return Attribution(user_id, z, agree, n, key_fingerprint("watermark", key))
+
+    def score(self, text: str, user_id: UUID) -> Attribution:
+        seen = self.observations(text)
+        keys = (self._key, *self._previous_keys)
+        return max((self._score_seen(seen, user_id, k) for k in keys), key=lambda a: a.z)
 
     def detect(self, text: str, candidates: Iterable[UUID]) -> list[Attribution]:
-        """Candidates ranked by z-score, highest first."""
-        return sorted((self.score(text, c) for c in candidates), key=lambda a: a.z, reverse=True)
+        """Candidates ranked by z-score across current and previous keys, highest first."""
+        seen = self.observations(text)
+        keys = (self._key, *self._previous_keys)
+        scored = [
+            max((self._score_seen(seen, c, k) for k in keys), key=lambda a: a.z) for c in candidates
+        ]
+        return sorted(scored, key=lambda a: a.z, reverse=True)
 
 
-def attributed(attributions: Sequence[Attribution], threshold: float) -> list[Attribution]:
-    return [a for a in attributions if a.z > threshold]
+def attributed(
+    attributions: Sequence[Attribution],
+    threshold: float,
+    *,
+    fwer_alpha: float | None = None,
+    candidate_count: int | None = None,
+) -> list[Attribution]:
+    effective = threshold
+    if fwer_alpha is not None:
+        n = candidate_count if candidate_count is not None else len(attributions)
+        effective = fwer_z_threshold(n, fwer_alpha, floor=threshold)
+    return [a for a in attributions if a.z > effective]

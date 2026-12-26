@@ -22,6 +22,9 @@ REQUIRED_ENV = {
     "SPOLDZIELNIA_OIDC__CLIENT_SECRET": "env-oidc-secret",
     "SPOLDZIELNIA_SECURITY__SESSION_SECRET": "env-session-secret",
     "SPOLDZIELNIA_SECURITY__KEK": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+    "SPOLDZIELNIA_SHIELD__SEED": "s" * 44,
+    "SPOLDZIELNIA_SHIELD__WATERMARK_KEY": "w" * 44,
+    "SPOLDZIELNIA_SHIELD__HONEYPOT_KEY": "h" * 44,
 }
 
 
@@ -58,6 +61,9 @@ def test_secrets_load_from_secrets_dir(tmp_path: Path) -> None:
         "oidc__client_secret": "file-oidc-secret",
         "security__session_secret": "file-session-secret",
         "security__kek": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+        "shield__seed": "shield-seed-0123456789abcdef0123456789abcdef",
+        "shield__watermark_key": "watermark-key-0123456789abcdef0123456789abcd",
+        "shield__honeypot_key": "honeypot-key-0123456789abcdef0123456789abcde",
     }
     for name, value in files.items():
         (secrets_dir / name).write_text(value + "\n")

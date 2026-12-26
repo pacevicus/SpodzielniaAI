@@ -25,6 +25,8 @@ import unicodedata
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, cast
 
+from spoldzielnia_ai.shield.thresholds import effective_verbatim_limits
+
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
@@ -191,11 +193,13 @@ class Verification:
 
 
 class OutputVerifier:
-    def __init__(self, settings: ShieldSettings) -> None:
+    def __init__(self, settings: ShieldSettings, *, threshold_key: bytes | None = None) -> None:
         self._settings = settings
+        self._overlap_max, self._rouge_l_max, self._span_max = effective_verbatim_limits(
+            settings, threshold_key
+        )
 
     def verify(self, answer: str, sources: Sequence[str]) -> Verification:
-        s = self._settings
         answer_words = words(answer)
         source_words = [words(text) for text in sources]
         answer_grams = ngrams(answer_words)
@@ -209,11 +213,11 @@ class OutputVerifier:
         span = max((longest_common_span(answer_words, t) for t in source_words), default=0)
         dump = self._json_dump(answer, source_words)
         reason = None
-        if max_overlap > s.verbatim_overlap_max:
+        if max_overlap > self._overlap_max:
             reason = "ngram_overlap"
-        elif rouge > s.verbatim_rouge_l_max:
+        elif rouge > self._rouge_l_max:
             reason = "rouge_l"
-        elif span > s.verbatim_span_max_words:
+        elif span > self._span_max:
             reason = "verbatim_span"
         elif dump:
             reason = "json_dump"
