@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Annotated
 
 from fastapi import Depends, HTTPException, Request, status
 
-from spoldzielnia_ai.auth.sessions import SessionStore
 from spoldzielnia_ai.shield.coverage import CorpusCounter, CoverageTracker
 from spoldzielnia_ai.shield.crypto import ShieldKeys
 from spoldzielnia_ai.shield.locks import AccountLocker
@@ -28,15 +27,15 @@ def get_shield_keys(request: Request) -> ShieldKeys | None:
 def get_locker(request: Request) -> AccountLocker:
     state = request.app.state
     settings: Settings = state.settings
-    sessions = SessionStore(state.redis)
     kc = getattr(state, "keycloak_admin", None)
     idp_logout = (
         kc.logout if kc is not None and settings.keycloak_admin.client_secret is not None else None
     )
+    # Local Redis sessions are dropped with 423 Locked on the next request by `current_user`
+    # (preserving the locked-account UI and E2E 6-lockout); Keycloak IdP sessions end at once.
     return AccountLocker(
         state.session_factory,
         state.notifier,
-        revoke_sessions=sessions.delete_user_families,
         idp_logout=idp_logout,
     )
 

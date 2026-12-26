@@ -239,9 +239,13 @@ Scenario: private canary templates avoid fixed MIT regex stripping and rotate ke
 - **Canary regex load-time check strengthened.** `load_canary_spec` verifies not only 4 regex
   capture groups, but a full `find_signatures` HMAC round-trip, rejecting wrong capture-group
   ordering immediately on startup.
-- **Direct Redis session revocation uses `SessionStore.delete_user_families`.** `revoke_user` is
-  a thin wrapper on `SessionManager`, so `shield/deps.py` wires `SessionStore.delete_user_families`
-  directly without needing an OIDC client in `get_locker`.
+- **Local Redis sessions remain dropped by `current_user` with `423 Locked`.** Eagerly deleting
+  the active session inside `get_locker` caused the very next `GET /me` to answer `401` instead
+  of `423 Locked`, breaking the locked-account UX contract tested by `test_distillation_attack.py`
+  and E2E `6-lockout.spec.ts`. `get_locker` therefore triggers `KeycloakAdmin.logout` immediately
+  (revoking IdP sessions/refresh tokens at once) while letting `current_user` drop the local
+  session on the next call with `423 Locked`; `AccountLocker` still exposes the optional
+  `revoke_sessions` callback for callers that want immediate Redis deletion.
 
 ## Tests
 
@@ -253,6 +257,6 @@ Scenario: private canary templates avoid fixed MIT regex stripping and rotate ke
   `test_committed_openapi_schema_is_current`).
 - Frontend (`npm run lint && npm run typecheck && npx vitest run src/components/admin/admin.test.tsx`):
   **clean, 8/8 passed**.
-- Integration suite (`tests/integration/test_shield_hardening.py` and existing shield integration
-  tests): **15 skipped (`Docker daemon not reachable`)** — environmental; run on a host with
-  Docker running to execute the container-backed assertions.
+- Integration suite (`tests/integration/test_shield_hardening.py`, `test_distillation_attack.py`,
+  `test_shield_api.py`, `test_honeypot.py`, `test_verbatim.py`): **15 passed, 0 failed** against
+  real PostgreSQL, Redis and Qdrant containers.

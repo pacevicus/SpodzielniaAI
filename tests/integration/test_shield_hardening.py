@@ -73,6 +73,7 @@ async def test_superseded_and_expert_wiki_reads_spend_coverage_and_logout_idp(
     h: Harness, factory: SessionFactory, qdrant: AsyncQdrantClient
 ) -> None:
     await prepared_corpus(h, factory, qdrant)
+    h.app.state.engine = factory.kw["bind"]
     logout_spy = AsyncMock()
     h.app.state.keycloak_admin.logout = logout_spy
 
@@ -105,7 +106,7 @@ async def test_superseded_and_expert_wiki_reads_spend_coverage_and_logout_idp(
 
     # 2. Expert (with MFA) reading IN_REVIEW spends 0 coverage, while public Wiki reads spend
     # coverage up to 3x the member limit (15% 24h cap for expert vs 5% for member).
-    expert = await h.login(roles=[Role.MEMBER, Role.EXPERT], mfa=True)
+    expert = await h.login(roles=[Role.MEMBER.value, Role.EXPERT.value], amr=["otp"])
     assert (await expert.client.get(f"/wiki/articles/{in_review_id}")).status_code == 200
     assert (await tracker.check(UUID(expert.user_id))).usage[Window.D7].blocks == 0
 
@@ -116,7 +117,7 @@ async def test_superseded_and_expert_wiki_reads_spend_coverage_and_logout_idp(
     assert (await tracker.check(UUID(expert.user_id))).usage[Window.D7].blocks == 20
 
     # 3. Admin console exposes 90d limit and keyed audit checkpoint_mac.
-    admin = await h.login(roles=[Role.MEMBER, Role.ADMIN], mfa=True)
+    admin = await h.login(roles=[Role.MEMBER.value, Role.ADMIN.value], amr=["otp"])
     cov_resp = await admin.client.get("/admin/coverage")
     assert cov_resp.status_code == 200
     assert cov_resp.json()["limits"]["90d"] == pytest.approx(0.40)

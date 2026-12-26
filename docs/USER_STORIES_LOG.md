@@ -334,7 +334,7 @@ cannot be used to reverse hashes, strip watermarks/canaries or evade static thre
 
 - **Source:** CISO review of `docs/WHITE_PAPER_DATA_SECURITY.md` (2026-12-22) and open-source
   Kerckhoffs review (2026-12-26).
-- **Status:** DONE 2026-12-26 (Etap 16, chunks 16.1–16.11; unit tests 1080/1080 green, integration tests skipped locally because Docker daemon was unreachable).
+- **Status:** DONE 2026-12-26 (Etap 16, chunks 16.1–16.11; unit tests 1080/1080 and shield integration tests 15/15 green).
 - **Plan:** [docs/implementation/16_SHIELD_HARDENING.md](implementation/16_SHIELD_HARDENING.md)
 - **Refinement decisions (accepted 2026-12-22, extended 2026-12-26):** include `SUPERSEDED` Wiki
   articles in the coverage budget; add a 3× safety multiplier (ratio capped at 0.95) for `EXPERT`
