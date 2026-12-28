@@ -116,6 +116,7 @@ async def test_reading_the_wiki_counts_and_locks(
         coverage_24h_max=limit,
         coverage_7d_max=limit,
         coverage_30d_max=0.99,
+        coverage_90d_max=0.99,
         min_blocks_before_lock=2,
     )
     async with harness(settings.model_copy(update={"shield": shield}), factory) as h:

@@ -38,3 +38,6 @@ node_modules/
 # Operations (6.8): deploy state, local backup bundles
 .deploy/
 backups/
+
+# Files
+PLAN.md

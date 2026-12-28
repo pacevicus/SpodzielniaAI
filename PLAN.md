@@ -284,3 +284,33 @@ Rejestr historyjek dodanych poza Etapami 1–6: [docs/USER_STORIES_LOG.md](docs/
 - [x] 14.4 Recenzje i konsole administratora w katalogu; kontrola braku tekstów na sztywno (diakrytyki + ESLint `no-literal-string`)
 - [x] 14.5 Odpowiedzi czatu po angielsku bez osłabienia ochrony przed destylacją (angielskie sloty znaku wodnego, wielojęzyczna kontrola dosłowności przez embeddingi, bez modelu embeddingów odpowiedź po polsku, angielskie frazy ekstrakcji i injection)
 - [x] 14.6 E2E (scenariusz 16), przegląd bezpieczeństwa i dokumentacja
+
+---
+### Etap 15: Monitoring zużycia AI — tokeny i szacunkowy koszt (US-09)
+*Dokumentacja: [docs/implementation/15_AI_USAGE_MONITORING.md](docs/implementation/15_AI_USAGE_MONITORING.md)*
+- [ ] 15.1 Migracja `llm_usage_daily` (RLS, CHECK, unikalny klucz), ceny modelu w konfiguracji (migracja + rewizja), wpisy w `test_db_models.py`
+- [ ] 15.2 Serwis zużycia: atomowy upsert liczników po każdym wywołaniu w bramce LLM; test: liczenie, wiersz „system”, model bez ceny, błąd zapisu nie przerywa odpowiedzi
+- [ ] 15.3 Koszt w mikrojednostkach całkowitych i endpoint `GET /me/usage` z testami RLS (użytkownik nie widzi cudzych danych)
+- [ ] 15.4 Endpoint administratora `GET /admin/usage` (per użytkownik, wiersz systemowy, sumy, podział na cel i model); test integracyjny
+- [ ] 15.5 Frontend: „Zużycie AI” w „Twoje dane” i w konsoli administratora; stany puste/bez ceny/błędu; teksty pl+en; Vitest; scenariusz E2E
+- [ ] 15.6 Przegląd bezpieczeństwa, sekcje etapu, US-09 DONE z hashami commitów
+
+---
+### Etap 16: Utwardzenie tarczy anty-destylacyjnej i parametryzacja kryptograficzna (US-10)
+*Dokumentacja: [docs/implementation/16_SHIELD_HARDENING.md](docs/implementation/16_SHIELD_HARDENING.md)*
+
+*Faza A — Utwardzenie reguł tarczy i sesji*
+- [x] 16.1 Utwardzenie budżetu pokrycia Wiki: objęcie artykułów `SUPERSEDED` oraz bezpiecznik 3× (limit frakcji max 0,95) dla roli `EXPERT` poza artykułami własnymi i w recenzji; testy jednostkowe i integracyjne
+- [x] 16.2 Kroczące okno 90-dniowe (`Window.D90`, domyślnie 40%, TTL wiader 91 dni) w `CoverageTracker` (obejmuje także Atlas `covatlas:` oraz `limits["90d"]` w `GET /admin/coverage`); testy z `freezegun` dla powolnego scrapingu wielomiesięcznego
+- [x] 16.3 Wczesna bramka przed wywołaniem `rag.embed()` w `AntiDistillationGuard` (blokada pokrycia, `CRITICAL` z incydentów i nieopłacone `HIGH` PoW bez zużywania modelu embeddingów oraz bez podwójnego wykorzystania `nonce`)
+- [x] 16.4 Synchronizacja blokady tarczy (`AccountLocker`) z natychmiastowym unieważnieniem sesji w Redisie i wylogowaniem w Keycloak IdP (`KeycloakAdmin.logout`, best-effort); testy jednostkowe i integracyjne
+- [x] 16.5 Korekta wielokrotnych porównań (Bonferroni / FWER) w atrybucji znaku wodnego (`fwer_z_threshold` w `shield/watermark.py` oraz nowa komenda CLI `spoldzielnia watermark detect`)
+
+*Faza B — Parametryzacja kryptograficzna dla open source MIT (zasada Kerckhoffsa)*
+- [x] 16.6 Główny sekret wdrożeniowy `shield.seed` + derywacja podkluczy HKDF-SHA256 (`shield/crypto.py`), sól domenowa `security.deployment_id` (`SecuritySettings` i `WorkerSecuritySettings`, `auth/crypto.py`), montowanie `shield__seed` w `compose.yaml` oraz twarda walidacja startu w `prod` (odmowa startu bez sekretów tarczy ≥ 32 bajty)
+- [x] 16.7 Kluczowany `BLAKE2b` dla skrótów tokenów w Redisie (`shield/semantic.py`), seedowany z HKDF sferyczny `k-means` (`shield/clusters.py`, `workers/runtime.py`) oraz kluczowany HMAC `query_hash` w audycie (`shield/honeypot.py`)
+- [x] 16.8 Tajny punkt operacyjny (*Seeded Threshold Jitter*, `shield/thresholds.py`): deterministyczne, ograniczone przesunięcie progów w dół (`threshold_jitter_fraction = 0,15`) per wdrożenie/konto z zachowaniem monotoniczności i bez luzowania limitów operatora
+- [x] 16.9 Prywatny słownik znaku wodnego (`watermark_lexicon_path`, tryb `merge`/`replace`), prywatne szablony i format kanarków (`honeypot_templates_path`) oraz rotacja kluczy (`watermark_previous_keys`, `honeypot_previous_keys` z `key_id`)
+- [x] 16.10 Kluczowane punkty kontrolne audytu (`audit/verify.py`, `AuditVerifySettings`, `cli.py`, `api/admin.py::ChainOut`): podpis HMAC dla `(head_id, head_hash)` kluczem spoza PostgreSQL oraz tryb `--anchor` wykrywający obcięcie lub przepisanie logu
+- [x] 16.11 Aktualizacja `docs/SECURITY_REVIEW.md`, regeneracja OpenAPI (`ChainOut.checkpoint_mac`) i sprawdzenie widoku 90d w panelu admina, sekcje etapu, `US-10` DONE i pełna weryfikacja (`ruff`, `pyright`, `pytest`)
+

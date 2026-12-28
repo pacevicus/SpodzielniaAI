@@ -37,6 +37,7 @@ from spoldzielnia_ai.audit.events import EventType
 from spoldzielnia_ai.core.logging import get_logger
 from spoldzielnia_ai.db.enums import ArticleStatus, ConsentStatus
 from spoldzielnia_ai.db.models import ArticleBlock, WikiArticle
+from spoldzielnia_ai.shield.thresholds import effective_coverage_ratios
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -51,7 +52,7 @@ if TYPE_CHECKING:
 log = get_logger(__name__)
 
 HOUR_TTL = timedelta(hours=25)
-DAY_TTL = timedelta(days=31)
+DAY_TTL = timedelta(days=91)
 CORPUS_KEY = "cov:corpus"
 THROTTLE_AUDIT_EVERY = timedelta(hours=1)
 
@@ -60,10 +61,11 @@ class Window(StrEnum):
     H24 = "24h"
     D7 = "7d"
     D30 = "30d"
+    D90 = "90d"
 
 
 # Most serious first: the first window that trips decides the response.
-SEVERITY = (Window.D30, Window.D7, Window.H24)
+SEVERITY = (Window.D90, Window.D30, Window.D7, Window.H24)
 
 
 class CoverageLevel(StrEnum):
@@ -121,7 +123,7 @@ class CoverageExceeded(Exception):
 
     @property
     def account_locked(self) -> bool:
-        return self.status.tripped in (Window.D7, Window.D30)
+        return self.status.tripped in (Window.D7, Window.D30, Window.D90)
 
 
 def _utcnow() -> datetime:
@@ -186,6 +188,7 @@ class CoverageTracker:
         locker: Locker | None = None,
         clock: Callable[[], datetime] = _utcnow,
         prefix: str = "cov",
+        threshold_key: bytes | None = None,
     ) -> None:
         self._redis = redis
         self._corpus = corpus
@@ -193,14 +196,13 @@ class CoverageTracker:
         self._locker = locker
         self._clock = clock
         self._prefix = prefix
+        self._threshold_key = threshold_key
 
-    def _limits(self) -> dict[Window, float]:
-        s = self._settings
-        return {
-            Window.H24: s.coverage_24h_max,
-            Window.D7: s.coverage_7d_max,
-            Window.D30: s.coverage_30d_max,
-        }
+    def _limits(self, user_id: UUID, limit_multiplier: float = 1.0) -> dict[Window, float]:
+        ratios = effective_coverage_ratios(
+            self._settings, self._threshold_key, user_id, limit_multiplier
+        )
+        return {w: ratios[w.value] for w in Window}
 
     def _buckets(self, user_id: UUID, window: Window, now: datetime) -> list[str]:
         match window:
@@ -210,6 +212,8 @@ class CoverageTracker:
                 return _day_buckets(self._prefix, user_id, now, 7)
             case Window.D30:
                 return _day_buckets(self._prefix, user_id, now, 30)
+            case Window.D90:
+                return _day_buckets(self._prefix, user_id, now, 90)
 
     async def _count(self, keys: list[str], extra: Sequence[UUID]) -> int:
         if not extra:
@@ -227,32 +231,37 @@ class CoverageTracker:
         user_id: UUID,
         block_ids: Sequence[UUID] = (),
         article_ids: Sequence[UUID] = (),
+        *,
+        limit_multiplier: float = 1.0,
     ) -> CoverageStatus:
         """Coverage as it would be after touching ``block_ids`` (nothing is recorded)."""
         now = self._clock()
         corpus = await self._corpus.size()
         usage: dict[Window, WindowUsage] = {}
-        for window, limit in self._limits().items():
+        for window, limit in self._limits(user_id, limit_multiplier).items():
             buckets = self._buckets(user_id, window, now)
             blocks = await self._count([f"{b}:b" for b in buckets], block_ids)
             articles = await self._count([f"{b}:a" for b in buckets], article_ids)
             ratio = blocks / corpus.blocks if corpus.blocks else float(blocks > 0)
             usage[window] = WindowUsage(blocks, articles, ratio, limit)
-        return CoverageStatus(usage, *self._level(usage))
+        floor = int(self._settings.min_blocks_before_lock * limit_multiplier)
+        return CoverageStatus(usage, *self._level(usage, floor))
 
-    def _level(self, usage: dict[Window, WindowUsage]) -> tuple[CoverageLevel, Window | None]:
-        floor = self._settings.min_blocks_before_lock
+    def _level(
+        self, usage: dict[Window, WindowUsage], floor: int | None = None
+    ) -> tuple[CoverageLevel, Window | None]:
+        min_blocks = self._settings.min_blocks_before_lock if floor is None else floor
         for window in SEVERITY:
             u = usage[window]
-            if u.ratio > u.limit and u.blocks >= floor:
+            if u.ratio > u.limit and u.blocks >= min_blocks:
                 return CoverageLevel.LOCK, window
         warn = self._settings.coverage_warn_fraction
         if any(u.ratio >= warn * u.limit for u in usage.values()):
             return CoverageLevel.WARN, None
         return CoverageLevel.OK, None
 
-    async def check(self, user_id: UUID) -> CoverageStatus:
-        return await self.status(user_id)
+    async def check(self, user_id: UUID, *, limit_multiplier: float = 1.0) -> CoverageStatus:
+        return await self.status(user_id, limit_multiplier=limit_multiplier)
 
     async def record(
         self, user_id: UUID, block_ids: Sequence[UUID], article_ids: Sequence[UUID]
@@ -273,11 +282,18 @@ class CoverageTracker:
         await pipe.execute()
 
     async def admit(
-        self, user_id: UUID, block_ids: Sequence[UUID], article_ids: Sequence[UUID]
+        self,
+        user_id: UUID,
+        block_ids: Sequence[UUID],
+        article_ids: Sequence[UUID],
+        *,
+        limit_multiplier: float = 1.0,
     ) -> CoverageStatus:
         """Record ``block_ids`` unless that would cross a limit: then raise
-        ``CoverageExceeded`` (after locking the account for a 7d/30d window)."""
-        status = await self.status(user_id, block_ids, article_ids)
+        ``CoverageExceeded`` (after locking the account for a 7d/30d/90d window)."""
+        status = await self.status(
+            user_id, block_ids, article_ids, limit_multiplier=limit_multiplier
+        )
         if status.level != CoverageLevel.LOCK:
             await self.record(user_id, block_ids, article_ids)
             return status

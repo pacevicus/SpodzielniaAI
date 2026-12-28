@@ -59,11 +59,19 @@ async def invalidate_corpus(redis: Redis) -> None:
 
 
 def atlas_coverage(request: Request) -> CoverageTracker:
-    from spoldzielnia_ai.shield.deps import get_locker
+    from spoldzielnia_ai.shield.deps import get_locker, get_shield_keys
 
     state = request.app.state
     settings: Settings = state.settings
+    keys = get_shield_keys(request)
     corpus = AtlasCorpus(
         state.redis, state.session_factory, settings.shield.corpus_size_ttl_seconds
     )
-    return CoverageTracker(state.redis, corpus, settings.shield, get_locker(request), prefix=PREFIX)
+    return CoverageTracker(
+        state.redis,
+        corpus,
+        settings.shield,
+        get_locker(request),
+        prefix=PREFIX,
+        threshold_key=keys.threshold_key if keys is not None else None,
+    )

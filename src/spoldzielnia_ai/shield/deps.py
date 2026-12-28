@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Annotated
 from fastapi import Depends, HTTPException, Request, status
 
 from spoldzielnia_ai.shield.coverage import CorpusCounter, CoverageTracker
+from spoldzielnia_ai.shield.crypto import ShieldKeys
 from spoldzielnia_ai.shield.locks import AccountLocker
 
 if TYPE_CHECKING:
@@ -18,8 +19,25 @@ if TYPE_CHECKING:
     from spoldzielnia_ai.shield.coverage import CoverageExceeded
 
 
+def get_shield_keys(request: Request) -> ShieldKeys | None:
+    settings: Settings = request.app.state.settings
+    return ShieldKeys.from_settings(settings.shield, settings.deployment_id())
+
+
 def get_locker(request: Request) -> AccountLocker:
-    return AccountLocker(request.app.state.session_factory, request.app.state.notifier)
+    state = request.app.state
+    settings: Settings = state.settings
+    kc = getattr(state, "keycloak_admin", None)
+    idp_logout = (
+        kc.logout if kc is not None and settings.keycloak_admin.client_secret is not None else None
+    )
+    # Local Redis sessions are dropped with 423 Locked on the next request by `current_user`
+    # (preserving the locked-account UI and E2E 6-lockout); Keycloak IdP sessions end at once.
+    return AccountLocker(
+        state.session_factory,
+        state.notifier,
+        idp_logout=idp_logout,
+    )
 
 
 def get_corpus(request: Request) -> CorpusCounter:
@@ -32,8 +50,13 @@ def get_corpus(request: Request) -> CorpusCounter:
 
 def get_coverage(request: Request) -> CoverageTracker:
     settings: Settings = request.app.state.settings
+    keys = get_shield_keys(request)
     return CoverageTracker(
-        request.app.state.redis, get_corpus(request), settings.shield, get_locker(request)
+        request.app.state.redis,
+        get_corpus(request),
+        settings.shield,
+        get_locker(request),
+        threshold_key=keys.threshold_key if keys is not None else None,
     )
 
 

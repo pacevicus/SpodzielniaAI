@@ -207,9 +207,10 @@ class ModelSettings(BaseModel):
 
 
 class WorkerSecuritySettings(BaseModel):
-    """Workers decrypt and encrypt private-zone data: they need the KEK and nothing else."""
+    """Workers decrypt and encrypt private-zone data: they need the KEK and deployment id."""
 
     kek: SecretStr
+    deployment_id: str | None = None
 
 
 class PromotionSettings(BaseModel):
@@ -290,10 +291,13 @@ class RagSettings(BaseModel):
 class ShieldSettings(BaseModel):
     """Anti-distillation shield (Stage 5, docs/SECURITY.md)."""
 
-    # Coverage budget (5.2): share of retrievable canonical blocks one account may touch.
+    # Coverage budget (5.2, 16.1, 16.2): share of canonical blocks one account may touch.
     coverage_24h_max: float = Field(default=0.05, gt=0, le=1)
     coverage_7d_max: float = Field(default=0.15, gt=0, le=1)
     coverage_30d_max: float = Field(default=0.25, gt=0, le=1)
+    coverage_90d_max: float = Field(default=0.40, gt=0, le=1)
+    # Safety cap multiplier for EXPERT+MFA reads of public Wiki articles (16.1, R2).
+    expert_coverage_multiplier: float = Field(default=3.0, ge=1.0, le=10.0)
     # WARN once a window reaches this fraction of its limit.
     coverage_warn_fraction: float = Field(default=0.6, gt=0, lt=1)
     # No lock below this many unique blocks, whatever the ratio (gap G14: small corpora).
@@ -302,6 +306,10 @@ class ShieldSettings(BaseModel):
     corpus_size_ttl_seconds: int = Field(default=60, ge=1, le=3600)
     # Admin alerts: POSTed as JSON when set (an internal relay; the API has no internet).
     alert_webhook_url: str | None = None
+    # Master 256-bit deployment seed (16.6, Docker secret `shield__seed`). Required in prod.
+    seed: SecretStr | None = None
+    # Bounded downward jitter fraction for operating thresholds (16.8, 0.0 disables jitter).
+    threshold_jitter_fraction: float = Field(default=0.15, ge=0.0, le=0.30)
 
     # Semantic traversal detector (5.3). A rule-based logistic model: the weights are a
     # starting point, to be calibrated on real query logs.
@@ -320,9 +328,10 @@ class ShieldSettings(BaseModel):
     # k for the nightly k-means over canonical_wiki_index.
     semantic_clusters: int = Field(default=20, ge=2, le=1000)
 
-    # Honeypots (5.4). The key (Docker secret `honeypot_key`) signs canary tokens: needed to
-    # inject and to scan leaked text, not to detect a hit (the block flag does that).
+    # Honeypots (5.4, 16.9). The key (Docker secret `shield__honeypot_key`) signs canary tokens.
     honeypot_key: SecretStr | None = None
+    honeypot_previous_keys: list[SecretStr] = Field(default_factory=list[SecretStr])
+    honeypot_templates_path: str | None = None
     honeypot_prefix: str = Field(default="PSZ", pattern=r"^[A-Z]{2,5}$")
     honeypot_penalty: float = Field(default=0.5, gt=0, le=1)
     honeypot_lock_after: int = Field(default=2, ge=1)  # triggers within 30 days
@@ -341,8 +350,11 @@ class ShieldSettings(BaseModel):
     verbatim_xlang_share: float = Field(default=0.5, gt=0, le=1)
     verbatim_xlang_min_words: int = Field(default=20, ge=1)
     extraction_intent_penalty: float = Field(default=0.1, ge=0, le=1)
-    # Watermark (5.5): Docker secret `watermark_key`. Without it answers are not watermarked.
+    # Watermark (5.5, 16.9): Docker secret `shield__watermark_key`. Required in prod.
     watermark_key: SecretStr | None = None
+    watermark_previous_keys: list[SecretStr] = Field(default_factory=list[SecretStr])
+    watermark_lexicon_path: str | None = None
+    watermark_lexicon_mode: Literal["merge", "replace"] = "merge"
     watermark_z_threshold: float = Field(default=4.0, gt=0)
     # Also watermark canonical Wiki text a member reads (6.3). Off by default: it rewords
     # expert-approved text (synonyms only), which a cooperative may not want.
@@ -380,9 +392,19 @@ class ShieldSettings(BaseModel):
             raise ValueError("shield.elevated_delay_ms must be 0 <= min <= max <= 10000")
         return self
 
+    @field_validator("watermark_lexicon_path", "honeypot_templates_path")
+    @classmethod
+    def _empty_path_is_unset(cls, value: str | None) -> str | None:
+        return value.strip() or None if value is not None else None
+
     @model_validator(mode="after")
     def _windows_widen(self) -> Self:
-        if not self.coverage_24h_max <= self.coverage_7d_max <= self.coverage_30d_max:
+        if not (
+            self.coverage_24h_max
+            <= self.coverage_7d_max
+            <= self.coverage_30d_max
+            <= self.coverage_90d_max
+        ):
             raise ValueError("coverage limits must not shrink as the window widens")
         return self
 
@@ -414,6 +436,9 @@ class LlmSettings(BaseModel):
     structured_output: Literal["json_schema", "prompt"] = "json_schema"
     # Optional cloud deployment from ``.env`` (RAG only, unless its host is cleared, 10.1).
     allow_cloud: bool = False
+    # Currency label of the estimated AI usage costs (15.3, US-09). Prices are entered per model
+    # in this currency; the figures are estimates, not an invoice.
+    usage_currency: str = Field(default="PLN", pattern=r"^[A-Z]{3}$")
     cloud_base_url: str | None = None
     cloud_model: str | None = None
     cloud_api_key: SecretStr | None = None
@@ -478,6 +503,10 @@ class SecuritySettings(BaseModel):
     session_secret: SecretStr
     # Key-encryption key of the private zone (base64, 32 bytes): Docker secret `kek`.
     kek: SecretStr
+    # Deployment identifier used as HKDF salt (16.6, e.g. site domain).
+    deployment_id: str | None = None
+    # Optional dedicated key for audit checkpoint HMACs (16.10); falls back to shield.seed HKDF.
+    audit_signing_key: SecretStr | None = None
     allowed_origins: list[str] = Field(default_factory=lambda: ["https://spoldzielnia.localhost"])
     # How long the server trusts a session before re-checking with the IdP (refresh).
     access_token_ttl_seconds: int = Field(default=15 * 60, ge=60)
@@ -550,9 +579,41 @@ class Settings(_BaseSettings):
     def _require_runtime_secrets(self) -> Self:
         if self.db.app_password is None:
             raise ValueError("db.app_password is required")
-        if self.environment == "prod" and not self.security.mfa_required:
-            raise ValueError("security.mfa_required cannot be disabled in prod")
+        if self.environment == "prod":
+            if not self.security.mfa_required:
+                raise ValueError("security.mfa_required cannot be disabled in prod")
+            for name, secret in (
+                ("shield.seed", self.shield.seed),
+                ("shield.watermark_key", self.shield.watermark_key),
+                ("shield.honeypot_key", self.shield.honeypot_key),
+            ):
+                if secret is None or len(secret.get_secret_value().strip()) < 32:
+                    raise ValueError(
+                        f"{name} is required and must be at least 32 characters in prod"
+                    )
         return self
+
+    def deployment_id(self) -> str:
+        from spoldzielnia_ai.core.crypto import resolve_deployment_id
+
+        fallback = self.oidc.redirect_uri or (
+            self.security.allowed_origins[0] if self.security.allowed_origins else None
+        )
+        return resolve_deployment_id(self.security.deployment_id, fallback)
+
+    def audit_checkpoint_key(self) -> bytes | None:
+        from spoldzielnia_ai.core.crypto import derive_deployment_key
+
+        dedicated = self.security.audit_signing_key
+        if dedicated is not None and dedicated.get_secret_value().strip():
+            return dedicated.get_secret_value().strip().encode()
+        if self.shield.seed is None or not self.shield.seed.get_secret_value().strip():
+            return None
+        return derive_deployment_key(
+            self.shield.seed.get_secret_value().strip().encode(),
+            self.deployment_id(),
+            "audit-checkpoint/v1",
+        )
 
 
 class MigrateSettings(_BaseSettings):
@@ -568,15 +629,31 @@ class MigrateSettings(_BaseSettings):
 
 
 class AuditVerifySettings(_BaseSettings):
-    """Settings of the one-shot ``audit-verify`` job: runtime DSN only (it only reads the log)."""
+    """Settings of the one-shot ``audit-verify`` job: runtime DSN plus optional checkpoint key."""
 
     db: DbSettings = Field(default_factory=DbSettings)
+    shield: ShieldSettings = Field(default_factory=ShieldSettings)
+    deployment_id: str | None = None
+    audit_signing_key: SecretStr | None = None
 
     @model_validator(mode="after")
     def _require_app_password(self) -> Self:
         if self.db.app_password is None:
             raise ValueError("db.app_password is required")
         return self
+
+    def checkpoint_key(self) -> bytes | None:
+        from spoldzielnia_ai.core.crypto import derive_deployment_key, resolve_deployment_id
+
+        if self.audit_signing_key is not None and self.audit_signing_key.get_secret_value().strip():
+            return self.audit_signing_key.get_secret_value().strip().encode()
+        if self.shield.seed is None or not self.shield.seed.get_secret_value().strip():
+            return None
+        return derive_deployment_key(
+            self.shield.seed.get_secret_value().strip().encode(),
+            resolve_deployment_id(self.deployment_id),
+            "audit-checkpoint/v1",
+        )
 
 
 class WorkerSettings(_BaseSettings):
@@ -603,6 +680,11 @@ class WorkerSettings(_BaseSettings):
         if self.db.app_password is None:
             raise ValueError("db.app_password is required")
         return self
+
+    def deployment_id(self) -> str:
+        from spoldzielnia_ai.core.crypto import resolve_deployment_id
+
+        return resolve_deployment_id(self.security.deployment_id)
 
 
 class BeatSettings(_BaseSettings):

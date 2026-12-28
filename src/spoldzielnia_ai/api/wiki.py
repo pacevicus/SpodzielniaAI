@@ -191,15 +191,19 @@ async def get_article(
         )
     )
     watermarker: Watermarker | None = None
-    if article.status == ArticleStatus.CANONICAL and not is_author and not is_reviewer(principal):
-        # Reading canonical text counts against the coverage budget like RAG retrieval (5.2).
+    if article.status in PUBLIC_STATUSES and not is_author:
+        # Reading public (CANONICAL or SUPERSEDED) Wiki text counts against the coverage budget
+        # (5.2, 16.1). Experts with MFA get a 3x safety multiplier; review-queue statuses stay
+        # unrestricted above.
+        reviewer = is_reviewer(principal)
         shown = [b.id for b in blocks if b.consent_status == ConsentStatus.ACTIVE and b.content]
+        shield: ShieldSettings = request.app.state.settings.shield
+        multiplier = shield.expert_coverage_multiplier if reviewer else 1.0
         try:
-            await coverage.admit(principal.id, shown, [article.id])
+            await coverage.admit(principal.id, shown, [article.id], limit_multiplier=multiplier)
         except CoverageExceeded as exc:
             raise coverage_refusal(exc) from None
-        shield: ShieldSettings = request.app.state.settings.shield
-        if shield.watermark_wiki:
+        if not reviewer and shield.watermark_wiki:
             watermarker = Watermarker.from_settings(shield)
     rendered = [render_block(b, principal.id) for b in blocks]
     if watermarker is not None:

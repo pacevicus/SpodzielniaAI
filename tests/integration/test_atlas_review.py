@@ -321,7 +321,7 @@ async def test_viewing_the_atlas_spends_coverage(world: World) -> None:
     ids = [await sent_photo(world, alice, c) for c in ("orange", "green", "blue")]
     for image_id in ids:
         await approve(h, image_id)
-    # A tiny atlas can still trip coverage: floor 1, 24h limit 50 % (7d/30d out of reach).
+    # A tiny atlas can still trip coverage: floor 1, 24h limit 50 % (7d/30d/90d out of reach).
     tune(
         h,
         shield={
@@ -329,6 +329,7 @@ async def test_viewing_the_atlas_spends_coverage(world: World) -> None:
             "coverage_24h_max": 0.5,
             "coverage_7d_max": 0.9,
             "coverage_30d_max": 0.95,
+            "coverage_90d_max": 0.99,
         },
     )
 

@@ -214,6 +214,46 @@ P1–P9 of `docs/implementation/10_MODEL_PROVIDERS_API.md` and their proof:
   object deleted in between (a revoke purge) is missing from that backup, and its row points at
   nothing. Run backups at a quiet hour; the next night's backup is consistent again.
 
+## Stage 15 additions (AI usage monitoring, US-09)
+
+| Control | Proof |
+|---|---|
+| R1 Counters only: a usage event has no field for content, so no prompt, answer, audio or image can reach the counters. The table stores day, owner, purpose, model code, call and token counts, and micro-unit cost | `llm/usage.py` `UsageEvent` (type), `test_llm_usage.py::test_a_call_is_counted_for_its_owner_with_the_reported_tokens` |
+| A member sees only their own figures: `GET /me/usage` filters by the authenticated id in the query | `test_ai_usage.py::test_a_member_sees_only_their_own_usage` (integration, not run here) |
+| The administrator view needs ADMIN and MFA (`elevated_router`), and a member or an expert is refused | `test_ai_usage.py::test_members_and_experts_cannot_read_the_administrator_view` (integration, not run here) |
+| Prices: both or neither, non-negative, at most 1 000 000 per million tokens, at most six decimals. Enforced by database CHECKs (migration 0029, model) and by `PriceIn` | migration `0029_ai_usage` CHECKs; `test_llm_usage.py::test_price_rejects_invalid_values`; `test_ai_usage.py::test_prices_are_set_and_cleared_through_the_model_api` (integration) |
+| Price changes are audited through the existing model-change event (the event records that a price changed, not its value) | `llm/config_service.py` `update_model` (`changes["priced"]`) |
+| Failure to write usage never fails the answer or the job, and the log carries the error type only | `test_llm_usage.py::test_a_failed_usage_write_never_fails_the_call`; `llm/usage.py` `UsageRecorder.record` |
+| A call that fails is not counted, so the counters are never inflated by errors | `test_llm_usage.py::test_a_failed_call_is_not_counted` |
+| Owners cannot leak between requests: the request owner is per asyncio task; a worker job's owner is set and restored around the job | `test_llm_usage.py::test_a_request_owner_does_not_leak_into_another_request`, `::test_a_job_owner_is_restored_after_the_job` |
+| Read-only endpoints: no CSRF needed, no audit entry; the period is bounded (at most 366 days) and validated with machine codes | `test_llm_usage.py::test_period_*`; `test_ai_usage.py::test_a_bad_period_is_refused_with_a_code` (integration) |
+| Deleting a user deletes their counters (`ON DELETE CASCADE`), in line with the erasure path | `test_ai_usage.py::test_the_counters_are_deleted_with_the_user` (integration) |
+
+- **Accepted:** usage is written after the answer, so a database outage during a call undercounts
+  it (R6 in the plan). A fee stage needs a reconciliation step before money is charged.
+- **Accepted:** the cost is an estimate from the configured price, not the provider's invoice.
+  The UI says "szacunkowy" / "estimate".
+- **Accepted:** the counters are not RLS-protected (see *Changes against the plan* in the stage
+  file). Their isolation is the API filter and the ADMIN + MFA gate.
+
+## Stage 16 additions (shield hardening & Kerckhoffs parameterization, US-10)
+
+| Control | Proof |
+|---|---|
+| R1 Rolling 90-day coverage cap (`Window.D90`, 40% default, 91d HLL buckets) stops multi-month slow sweeps across Wiki, RAG and Visual Atlas (`covatlas:`); exposed in `GET /admin/coverage` | `unit/test_shield_hardening.py::test_90d_window_cuts_off_multi_month_slow_sweep`, `::test_atlas_prefix_inherits_90d_window`, `::test_coverage_90d_must_not_shrink_below_30d`; `integration/test_shield_hardening.py` |
+| R2 `SUPERSEDED` Wiki articles spend standard coverage; `EXPERT + MFA` reads of public Wiki articles are bounded by a 3× safety multiplier (ratio capped at 0.95) while `IN_REVIEW` and authored articles remain exempt | `unit/test_shield_hardening.py::test_expert_3x_safety_cap_allows_normal_work_and_caps_at_95_percent`, `::test_wiki_get_article_meters_superseded_and_applies_3x_for_expert` |
+| R3 Pre-embedding gate in `AntiDistillationGuard`: over-coverage, `CRITICAL` risk and unchallenged `HIGH` requests are refused before `rag.embed()` is called; valid PoW is redeemed once | `unit/test_shield_hardening.py::test_pre_embed_gate_skips_embed_when_high_without_pow_and_does_not_double_redeem`, `::test_pre_embed_gate_skips_embed_when_critical_or_over_coverage` |
+| R4 Shield lock invokes `KeycloakAdmin.logout` immediately (best-effort; IdP outages never prevent the Postgres lock), while `current_user` drops the local Redis session with `423 Locked` on the next request (preserving locked-account UX and E2E `6-lockout`); `AccountLocker` also accepts an optional `revoke_sessions` hook | `unit/test_shield_hardening.py::test_account_locker_revokes_sessions_and_logs_out_idp`, `::test_account_locker_succeeds_even_when_idp_is_unreachable`; `integration/test_shield_hardening.py`; `integration/test_distillation_attack.py` |
+| R5 FWER / Bonferroni multiple-testing adjustment (`fwer_z_threshold`) prevents false attribution over large member rosters; exposed in `spoldzielnia watermark detect` | `unit/test_shield_hardening.py::test_fwer_z_threshold_scales_with_candidate_population` |
+| R6 Deployment-parameterized cryptography (`shield.seed` + HKDF-SHA256 salted with `security.deployment_id` in `core/crypto.py` / `shield/crypto.py`); `prod` refuses to start without ≥32-char `shield.seed`, `watermark_key` and `honeypot_key` | `unit/test_shield_hardening.py::test_shield_keys_domain_and_deployment_separation`, `::test_prod_refuses_to_boot_without_or_with_weak_shield_secrets`; `unit/test_guard.py::test_import_linter_contract_holds` |
+| R7 Keyed `BLAKE2b` token hashes in Redis (`shield/semantic.py`), HKDF-seeded spherical `k-means` (`shield/clusters.py`, `workers/runtime.py`), and HMAC `query_hash` (`shield/honeypot.py`) | `unit/test_shield_hardening.py::test_keyed_token_hashes_seeded_kmeans_and_hmac_query_hash` |
+| R8 Secret Operating Point (*Seeded Threshold Jitter*, `shield/thresholds.py`): bounded downward shifts preserve monotonicity (`24h <= 7d <= 30d <= 90d`, `elevated < high < critical`) and never loosen operator ceilings | `unit/test_shield_hardening.py::test_threshold_jitter_never_loosens_and_preserves_monotonicity` |
+| R9 Private watermark lexicon (`watermark_lexicon_path`) defeats MIT `PAIRS` canonicalization; private canary templates (`honeypot_templates_path`) avoid hardcoded `PSZ-` regexes with load-time round-trip validation; `previous_keys` preserve historical attribution and verification across key rotation | `unit/test_shield_hardening.py::test_private_watermark_lexicon_survives_public_mit_canonicalizer_and_key_rotation`, `::test_private_canary_templates_avoid_default_regex_and_verify_rotated_keys` |
+| R10 Out-of-database HMAC audit checkpoints (`checkpoint_mac` in `ChainOut` and `spoldzielnia audit-verify --anchor`) detect both tail truncation and post-compromise chain rewrites | `unit/test_shield_hardening.py::test_audit_checkpoint_mac_and_anchor_detect_truncation_and_rewrite`, `::test_admin_audit_log_verify_returns_keyed_checkpoint_mac`; `unit/test_security_headers.py::test_committed_openapi_schema_is_current` |
+
+- **Accepted:** rotating `shield.seed` cools down Redis template matching (7d expiry) and starts a
+  new `query_hash` / `audit_checkpoint_key` epoch; anchor the final old-key checkpoint first.
+
 ## Accepted risks
 
 Every entry is the reason a scanner is told to stay quiet. Re-check each entry when its trigger changes.
@@ -228,6 +268,8 @@ Every entry is the reason a scanner is told to stay quiet. Re-check each entry w
 | Bandit B608 (SQL string building) | migrations `0012_llm_config.py`, `0019_provider_clearance.py` (trigger functions) | The DDL interpolates module constants (the private purposes' enum arrays); migrations take no input | a migration builds SQL from anything but constants |
 | Bandit B615 (Hugging Face download without a revision) | `llm/injection_model.py` | Loads from a local directory with `local_files_only=True`, so it never downloads | model loading changes |
 | gitleaks `generic-api-key` | `.gitleaksignore`; `frontend/src/components/admin/users/users.test.tsx:133` (commit `4149fe7`) | A made-up temporary password in a Vitest fixture that the mocked API returns; it never existed in any realm | the fixture changes |
+| gitleaks `generic-api-key` | `.gitleaksignore`; `tests/unit/test_settings.py:66` (commit `5229fa5`) | A synthetic hex-pattern fixture value (`honeypot-key-0123456789abcdef…`) in a unit test for Docker-secret loading; never a real secret | the fixture changes |
+| CVE-2026-137940 (`pillow 13.0.0`) | `infra/scripts/audit.sh` (`pip-audit --ignore-vuln`) | Integer overflow in `PIL.ImageMath` (`DIV_I`/`MOD_I`) on crafted mode `I` TIFFs; `PIL.ImageMath` is unused in `src/`, and no fixed Pillow release (`13.1.0`) is on PyPI yet | Pillow `13.1.0` ships on PyPI (remove `--ignore-vuln` and upgrade) |
 | `pl-core-news-lg` not audited | `pip-audit` | A spaCy model wheel from GitHub releases, not on PyPI, so there is no advisory feed. It is data (weights), pinned by URL and hash in `uv.lock` | spaCy model upgrade |
 | Coverage-ratio cut-off isn't shown end to end in E2E | E2E `6-lockout` | The dev corpus is tiny, so the absolute floor (gap G14) dominates the ratio. The ratio cut-off before 15% is proven on a 200-block corpus in `test_distillation_attack.py`; E2E proves the step-up → lock path and the admin view | — |
 | Client-side deterrents (lazy render, no bulk export, wiki watermark) | 6.3 | Deterrence only; the server-side shield is the control | — |
@@ -241,8 +283,8 @@ weeks old). Each one is a security fix. Remove the entry once its trigger is met
 
 | Package | Pinned | Rule broken | Why | Proof | Remove when |
 |---|---|---|---|---|---|
-| `filelock` | 4.2.1 via `[tool.uv] override-dependencies` | Release 12 days old (2026-10-17); overrides litellm's `filelock<4.0` | 3.32.7 had 13 advisories, among them CVE-2026-112940 (HIGH, arbitrary file overwrite), and there is no fixed 3.x release. litellm uses filelock only in its proxy CLI, which this project does not run. Hugging Face Hub and PyTorch use only `FileLock`, `SoftFileLock`, `BaseFileLock` and `Timeout`, which 4.2.1 keeps | full `uv run pytest` (1452 passed, including `ml`), `make smoke`, `make dr-rehearsal` and a clean `make audit` on 2026-10-29 | litellm allows `filelock>=4`: drop the override |
-| `setuptools` | 84.1.0 via `[tool.uv] constraint-dependencies` | Release 10 days old (2026-10-19) | GHSA-xmj3-9gf7-h52w in 84.0.0 (pulled in by spaCy) | same | 2026-11-02: drop the constraint and lock normally |
+| `filelock` | 4.7.0 via `[tool.uv] override-dependencies` (`>=4.3.0`) | Release 10 days old (2026-12-18); overrides litellm's `filelock<4.0` | 4.2.1 had 30 advisories (`CVE-2026-144333`–`CVE-2026-144405`, fixed in `>=4.3.0`), and there is no fixed 3.x release. litellm uses filelock only in its proxy CLI, which this project does not run. Hugging Face Hub and PyTorch use only `FileLock`, `SoftFileLock`, `BaseFileLock` and `Timeout` | unit/integration tests and clean `make audit` on 2026-12-28 | litellm allows `filelock>=4`: drop the override (and >14d age met on 2027-01-01) |
+| `lxml-html-clean` | 0.4.9 in `uv.lock` | Release 5 days old (2026-12-23) | Fixes `CVE-2026-141555` (`<0.4.7`, XSS via retained comments inside `<noscript>`) | same | 2027-01-06: remove entry (normal lock) |
 
 `pip-audit` audits the exported pins without resolving them (`--no-deps --disable-pip`).
 pip's resolver knows neither the override nor the PyTorch CPU index (`torch==…+cpu`).

@@ -44,6 +44,7 @@ write keycloak_admin_client_secret "$(rand_token 48)"  # user management (Stage 
 # Application keys (used from Stage 2 on)
 write session_secret        "$(rand_key_b64)"
 write kek                   "$(rand_key_b64)"
+write shield_seed           "$(rand_key_b64)"
 write watermark_key         "$(rand_key_b64)"
 write honeypot_key          "$(rand_key_b64)"
 # Dev-realm test users only (never imported in prod)

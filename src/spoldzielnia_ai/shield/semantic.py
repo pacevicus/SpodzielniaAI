@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from spoldzielnia_ai.shield.clusters import load_clusters, nearest, normalize
+from spoldzielnia_ai.shield.thresholds import effective_semantic_min_queries
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -70,7 +71,14 @@ def tokens(question: str) -> set[str]:
     return {w for w in words if (len(w) > 1 or w == "#") and w not in STOPWORDS}
 
 
-def token_hashes(question: str) -> list[str]:
+def token_hashes(question: str, key: bytes | None = None) -> list[str]:
+    """4-byte BLAKE2b digests of normalised tokens (keyed with the deployment secret when set,
+    preventing offline dictionary reversal of Redis history — Stage 16, chunk 16.7)."""
+    if key:
+        return sorted(
+            hashlib.blake2b(t.encode(), key=key, digest_size=4).hexdigest()
+            for t in tokens(question)
+        )
     return sorted(hashlib.blake2b(t.encode(), digest_size=4).hexdigest() for t in tokens(question))
 
 
@@ -129,10 +137,15 @@ class SemanticAnomalyDetector:
         redis: Redis,
         settings: ShieldSettings,
         clock: Callable[[], float] = time.time,
+        *,
+        token_key: bytes | None = None,
+        threshold_key: bytes | None = None,
     ) -> None:
         self._redis = redis
         self._settings = settings
         self._clock = clock
+        self._token_key = token_key
+        self._threshold_key = threshold_key
 
     @staticmethod
     def _key(user_id: UUID) -> str:
@@ -145,7 +158,7 @@ class SemanticAnomalyDetector:
     async def observe(self, user_id: UUID, question: str, vector: list[float]) -> SemanticVerdict:
         """Score the session with this query added, and remember the query."""
         array = np.asarray(vector, dtype=np.float32)
-        entry = _Entry(self._clock(), array, set(token_hashes(question)))
+        entry = _Entry(self._clock(), array, set(token_hashes(question, key=self._token_key)))
         history = [*await self._history(user_id), entry][-self._settings.semantic_history :]
         key = self._key(user_id)
         pipe = self._redis.pipeline(transaction=True)
@@ -153,12 +166,16 @@ class SemanticAnomalyDetector:
         pipe.ltrim(key, 0, self._settings.semantic_history - 1)
         pipe.expire(key, HISTORY_TTL_SECONDS)
         await pipe.execute()
-        return await self.score(history)
+        min_queries = effective_semantic_min_queries(self._settings, self._threshold_key, user_id)
+        return await self.score(history, min_queries=min_queries)
 
-    async def score(self, history: list[_Entry]) -> SemanticVerdict:
+    async def score(
+        self, history: list[_Entry], *, min_queries: int | None = None
+    ) -> SemanticVerdict:
         s = self._settings
         features = await self.features(history)
-        if features.queries < s.semantic_min_queries:
+        needed = s.semantic_min_queries if min_queries is None else min_queries
+        if features.queries < needed:
             return SemanticVerdict(0.0, features, anomalous=False, hard=False)
         z = (
             s.semantic_bias

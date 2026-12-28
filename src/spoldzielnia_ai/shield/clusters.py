@@ -112,13 +112,13 @@ async def store_clusters(redis: Redis, centroids: Matrix) -> None:
     await redis.set(CLUSTERS_KEY, encode(centroids))
 
 
-async def refresh_clusters(repo: VectorSource, redis: Redis, k: int) -> int:
+async def refresh_clusters(repo: VectorSource, redis: Redis, k: int, *, seed: int = 0) -> int:
     """Recompute and store the centroids. Returns k (0: no vectors, the old ones are kept)."""
     vectors = [v async for batch in repo.active_vectors() for v in batch]
     if not vectors:
         log.info("shield.clusters_skipped", reason="no_vectors")
         return 0
-    centroids = kmeans(np.asarray(vectors, dtype=np.float32), k)
+    centroids = kmeans(np.asarray(vectors, dtype=np.float32), k, seed=seed)
     await store_clusters(redis, centroids)
     log.info("shield.clusters_refreshed", k=len(centroids), points=len(vectors))
     return len(centroids)

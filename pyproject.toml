@@ -17,7 +17,7 @@ dependencies = [
     "defusedxml>=0.7.1",
     "fastapi>=0.143.2",
     "httpx>=0.28.1",
-    "joserfc>=1.7.5",
+    "joserfc>=1.7.6",
     "litellm>=1.105.1",
     "minio>=7.2.20",
     "mutagen>=1.48.1",
@@ -73,7 +73,7 @@ dev = [
 ]
 core = [
     # Prompt-injection classifier runtime (3.3); torch is routed to the CPU index on Linux.
-    "transformers>=4.50.0",
+    "transformers>=5.25.0",
     "torch>=2.8.0",
     "pl-core-news-lg",
     "presidio-analyzer>=2.2.364",
@@ -84,10 +84,9 @@ core = [
 [tool.uv]
 default-groups = ["dev", "media", "core"]
 # Security fixes past an upstream cap (docs/SECURITY_REVIEW.md, "Dependency exceptions"):
-# filelock 4.2.1 fixes CVE-2026-112940 and 12 more; litellm caps it below 4.0 but uses it only
+# filelock 4.3.0 fixes CVE-2026-144333..144405; litellm caps it below 4.0 but uses it only
 # in its proxy CLI. Drop the override once litellm allows filelock 4.
-override-dependencies = ["filelock==4.2.1"]
-constraint-dependencies = ["setuptools==84.1.0"]  # GHSA-xmj3-9gf7-h52w
+override-dependencies = ["filelock>=4.3.0"]
 
 # CPU-only PyTorch wheels on Linux (the worker image); PyPI's default Linux x86_64 wheels bundle
 # CUDA (~GBs). GPU builds use their own index via compose.gpu.yaml (Stage 6).

@@ -22,7 +22,10 @@ uv export --format requirements-txt --no-hashes --no-emit-project --frozen > "$R
 # pl-core-news-lg is a spaCy model wheel from GitHub releases: not on PyPI, so not auditable.
 # The export pins every package, so audit the pins as they are: no pip resolution, which
 # knows neither uv's overrides ([tool.uv] override-dependencies) nor the PyTorch CPU index.
-uvx pip-audit -r "$REQS" --progress-spinner off --no-deps --disable-pip || failed+=(pip-audit)
+# CVE-2026-137940 (pillow 13.0.0 ImageMath DIV_I/MOD_I): no fix on PyPI yet (13.1.0 upcoming)
+# and PIL.ImageMath is unused in src/ — see docs/SECURITY_REVIEW.md § Accepted risks.
+uvx pip-audit -r "$REQS" --progress-spinner off --no-deps --disable-pip \
+  --ignore-vuln CVE-2026-137940 || failed+=(pip-audit)
 
 step "bandit (src, medium+)"
 uvx bandit -r src -ll -q || failed+=(bandit)

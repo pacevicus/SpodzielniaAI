@@ -17,7 +17,7 @@ from fastapi import HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
 from spoldzielnia_ai.audit.events import EventType
-from spoldzielnia_ai.audit.verify import verify_chain
+from spoldzielnia_ai.audit.verify import checkpoint_mac, verify_chain
 from spoldzielnia_ai.auth.deps import CurrentUser, elevated_router
 from spoldzielnia_ai.db.enums import ConsentStatus, Role
 from spoldzielnia_ai.llm.gateway import LLMError
@@ -170,6 +170,7 @@ class ChainOut(BaseModel):
     rows: int
     head_id: int | None
     head_hash: str
+    checkpoint_mac: str | None = None
     breaks: list[ChainBreakOut]
 
 
@@ -253,14 +254,17 @@ async def audit_log(
 
 @router.get("/audit-log/verify", response_model=ChainOut)
 async def audit_log_verify(request: Request, principal: CurrentUser) -> ChainOut:
-    """Re-compute the hash chain (1.4). Anchor ``head_id``/``head_hash`` outside the system."""
+    """Re-compute the hash chain (1.4, 16.10). Anchor head/MAC outside the system."""
     report = await verify_chain(request.app.state.engine)
     await record_access(request.app.state.session_factory, principal.id, "audit_verify", {})
+    key = request.app.state.settings.audit_checkpoint_key()
+    mac = checkpoint_mac(key, report.head_id, report.head_hash) if key is not None else None
     return ChainOut(
         ok=report.ok,
         rows=report.rows,
         head_id=report.head_id,
         head_hash=report.head_hash.hex(),
+        checkpoint_mac=mac,
         breaks=[ChainBreakOut(id=b.id, reason=b.reason) for b in report.breaks],
     )
 
@@ -286,6 +290,7 @@ async def coverage(
             "24h": shield.coverage_24h_max,
             "7d": shield.coverage_7d_max,
             "30d": shield.coverage_30d_max,
+            "90d": shield.coverage_90d_max,
         },
         min_blocks_before_lock=shield.min_blocks_before_lock,
         users=[

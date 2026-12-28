@@ -13,7 +13,7 @@ from fastapi import Depends, Request
 from spoldzielnia_ai.rag.deps import get_embedder
 from spoldzielnia_ai.rag.service import RAGService
 from spoldzielnia_ai.shield.challenge import PowChallenges
-from spoldzielnia_ai.shield.deps import get_coverage, get_locker
+from spoldzielnia_ai.shield.deps import get_coverage, get_locker, get_shield_keys
 from spoldzielnia_ai.shield.guard import AntiDistillationGuard
 from spoldzielnia_ai.shield.honeypot import HoneypotMonitor
 from spoldzielnia_ai.shield.output import OutputShield
@@ -29,6 +29,8 @@ def get_guard(request: Request) -> AntiDistillationGuard:
     state = request.app.state
     settings: Settings = state.settings
     shield = settings.shield
+    keys = get_shield_keys(request)
+    threshold_key = keys.threshold_key if keys is not None else None
     redis, factory = state.redis, state.session_factory
     locker = get_locker(request)
     store = RiskStore(redis, shield, factory)
@@ -36,12 +38,30 @@ def get_guard(request: Request) -> AntiDistillationGuard:
     return AntiDistillationGuard(
         rag=rag,
         coverage=get_coverage(request),
-        semantic=SemanticAnomalyDetector(redis, shield),
-        honeypots=HoneypotMonitor(redis, factory, store, locker, state.notifier, shield),
-        output=OutputShield(
-            factory, store, shield, Watermarker.from_settings(shield), get_embedder(request)
+        semantic=SemanticAnomalyDetector(
+            redis,
+            shield,
+            token_key=keys.semantic_token_key if keys is not None else None,
+            threshold_key=threshold_key,
         ),
-        risk=RiskEngine(store, shield),
+        honeypots=HoneypotMonitor(
+            redis,
+            factory,
+            store,
+            locker,
+            state.notifier,
+            shield,
+            query_hash_key=keys.query_hash_key if keys is not None else None,
+        ),
+        output=OutputShield(
+            factory,
+            store,
+            shield,
+            Watermarker.from_settings(shield),
+            get_embedder(request),
+            threshold_key=threshold_key,
+        ),
+        risk=RiskEngine(store, shield, threshold_key=threshold_key),
         incidents=store,
         challenges=PowChallenges(
             redis,

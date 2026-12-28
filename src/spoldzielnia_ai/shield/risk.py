@@ -31,6 +31,7 @@ from sqlalchemy import update
 
 from spoldzielnia_ai.core.logging import get_logger
 from spoldzielnia_ai.db.models import User
+from spoldzielnia_ai.shield.thresholds import effective_risk_levels
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -129,19 +130,34 @@ class Assessment:
 
 
 class RiskEngine:
-    def __init__(self, store: RiskStore, settings: ShieldSettings) -> None:
+    def __init__(
+        self,
+        store: RiskStore,
+        settings: ShieldSettings,
+        *,
+        threshold_key: bytes | None = None,
+    ) -> None:
         self._store = store
         self._settings = settings
+        self._elevated, self._high, self._critical = effective_risk_levels(settings, threshold_key)
 
     def level(self, score: float) -> RiskLevel:
-        s = self._settings
-        if score >= s.risk_critical:
+        if score >= self._critical:
             return RiskLevel.CRITICAL
-        if score >= s.risk_high:
+        if score >= self._high:
             return RiskLevel.HIGH
-        if score >= s.risk_elevated:
+        if score >= self._elevated:
             return RiskLevel.ELEVATED
         return RiskLevel.NORMAL
+
+    async def assess_pre(self, user_id: UUID, coverage: CoverageStatus) -> Assessment:
+        """Pre-embedding risk assessment (incidents + coverage only, before calling the embedder,
+        Stage 16 chunk 16.3)."""
+        s = self._settings
+        incidents = await self._store.incidents(user_id)
+        coverage_term = s.risk_coverage_weight * coverage.pressure(s.min_blocks_before_lock) ** 2
+        score = min(incidents + coverage_term, 1.0)
+        return Assessment(score, self.level(score), incidents, coverage_term, 0.0)
 
     async def assess(
         self, user_id: UUID, coverage: CoverageStatus, semantic: SemanticVerdict

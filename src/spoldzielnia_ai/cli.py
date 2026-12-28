@@ -65,26 +65,42 @@ def _cmd_migrate(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_audit_verify(_args: argparse.Namespace) -> int:
+def _cmd_audit_verify(args: argparse.Namespace) -> int:
     import asyncio
 
     from sqlalchemy.ext.asyncio import create_async_engine
 
-    from spoldzielnia_ai.audit.verify import ChainReport, verify_chain
+    from spoldzielnia_ai.audit.verify import (
+        ChainReport,
+        checkpoint_mac,
+        parse_anchor,
+        verify_chain,
+    )
 
     settings = AuditVerifySettings()  # pyright: ignore[reportCallIssue]  # env/secrets
     configure_logging(settings.log_level)
+    key = settings.checkpoint_key()
+    anchor = None
+    if getattr(args, "anchor", None):
+        try:
+            anchor = parse_anchor(str(args.anchor))
+        except ValueError as exc:
+            log.error("audit_verify.invalid_anchor", error=str(exc))
+            return 2
 
     async def run() -> ChainReport:
         engine = create_async_engine(settings.db.app_url())
         try:
-            return await verify_chain(engine)
+            return await verify_chain(engine, anchor=anchor, checkpoint_key=key)
         finally:
             await engine.dispose()
 
     report = asyncio.run(run())
     for brk in report.breaks:
         log.error("audit_verify.break", id=brk.id, reason=brk.reason)
+    if report.anchor_matched is False:
+        log.error("audit_verify.anchor_failed", reason=report.anchor_reason)
+    mac = checkpoint_mac(key, report.head_id, report.head_hash) if key is not None else None
     log.info(
         "audit_verify.done",
         ok=report.ok,
@@ -92,6 +108,8 @@ def _cmd_audit_verify(_args: argparse.Namespace) -> int:
         breaks=len(report.breaks),
         head_id=report.head_id,
         head_hash=report.head_hash.hex(),
+        checkpoint_mac=mac,
+        anchor_matched=report.anchor_matched,
     )
     return 0 if report.ok else 1
 
@@ -232,6 +250,27 @@ def _cmd_honeypot(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_watermark(args: argparse.Namespace) -> int:
+    import asyncio
+    import json
+    from pathlib import Path
+
+    from spoldzielnia_ai.shield.tools import WatermarkKeyMissing, watermark_detect_command
+
+    settings = get_settings()
+    configure_logging(settings.log_level, json=settings.environment != "dev")
+    text = Path(args.file).read_text(encoding="utf-8") if args.file != "-" else sys.stdin.read()
+    try:
+        output = asyncio.run(
+            watermark_detect_command(settings, text, alpha=float(args.alpha), top=int(args.top))
+        )
+    except WatermarkKeyMissing:
+        log.error("watermark.key_missing", hint="mount the watermark_key secret")
+        return 2
+    print(json.dumps(output, ensure_ascii=False, indent=2))
+    return 0
+
+
 def _cmd_atlas(args: argparse.Namespace) -> int:
     import asyncio
 
@@ -354,6 +393,11 @@ def build_parser() -> argparse.ArgumentParser:
     migrate.set_defaults(handler=_cmd_migrate)
 
     audit_verify = sub.add_parser("audit-verify", help="verify the audit log hash chain")
+    audit_verify.add_argument(
+        "--anchor",
+        default=None,
+        help="verify against an external checkpoint (<head_id>:<head_hash>[:<mac>])",
+    )
     audit_verify.set_defaults(handler=_cmd_audit_verify)
 
     worker = sub.add_parser("worker", help="run a Celery worker")
@@ -395,6 +439,13 @@ def build_parser() -> argparse.ArgumentParser:
     honeypot.add_argument("--count", default=5, type=int, help="canaries to inject (1-20)")
     honeypot.add_argument("--file", default="-", help="text to scan (default: stdin)")
     honeypot.set_defaults(handler=_cmd_honeypot)
+
+    watermark = sub.add_parser("watermark", help="forensic watermark attribution (FWER-adjusted)")
+    watermark.add_argument("action", choices=["detect"])
+    watermark.add_argument("--file", default="-", help="leaked text to analyse (default: stdin)")
+    watermark.add_argument("--alpha", default=0.001, type=float, help="FWER significance level")
+    watermark.add_argument("--top", default=10, type=int, help="number of top candidates to show")
+    watermark.set_defaults(handler=_cmd_watermark)
 
     egress = sub.add_parser("llm-egress", help="run the forward proxy for cloud LLM APIs")
     egress.set_defaults(handler=_cmd_llm_egress)

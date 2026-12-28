@@ -15,12 +15,17 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 _NONCE_BYTES = 12
 
 
-def derive_key(secret: str, purpose: str) -> bytes:
+def derive_key(secret: str, purpose: str, deployment_id: str | None = None) -> bytes:
     """A 256-bit key for one ``purpose``, so no two uses ever share key material."""
+    salt = (
+        f"spoldzielnia-ai|{deployment_id.strip().lower()}".encode()
+        if deployment_id and deployment_id.strip()
+        else b"spoldzielnia-ai"
+    )
     hkdf = HKDF(
         algorithm=hashes.SHA256(),
         length=32,
-        salt=b"spoldzielnia-ai",
+        salt=salt,
         info=f"spoldzielnia/{purpose}".encode(),
     )
     return hkdf.derive(secret.encode())
