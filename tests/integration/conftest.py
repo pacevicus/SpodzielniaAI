@@ -130,6 +130,8 @@ def qdrant_server() -> Iterator[QdrantInstance]:
         DockerContainer(compose_image("qdrant/qdrant"))
         .with_env("QDRANT__SERVICE__API_KEY", api_key)
         .with_env("QDRANT__TELEMETRY_DISABLED", "true")
+        .with_env("QDRANT__SERVICE__HTTP_CLIENT_REQUEST_TIMEOUT_SEC", "30")
+        .with_env("QDRANT__SERVICE__HTTP_KEEP_ALIVE_TIMEOUT_SEC", "30")
         .with_exposed_ports(6333)
         .waiting_for(HttpWaitStrategy(6333, "/readyz").for_status_code(200))
     )

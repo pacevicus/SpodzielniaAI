@@ -16,8 +16,9 @@ from spoldzielnia_ai.db.enums import ArticleStatus, Role
 from spoldzielnia_ai.db.models import User, WikiArticle
 from spoldzielnia_ai.db.session import SessionFactory, create_session_factory
 from spoldzielnia_ai.shield.coverage import CorpusCounter, CoverageTracker, Window
-from tests.fixtures.corpus import prepared_corpus, shield_settings
+from tests.fixtures.corpus import ARTICLES, BLOCKS, shield_settings
 from tests.fixtures.governance import governance_harness
+from tests.fixtures.wiki import make_article, make_user
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -70,9 +71,15 @@ async def h(
 
 
 async def test_superseded_and_expert_wiki_reads_spend_coverage_and_logout_idp(
-    h: Harness, factory: SessionFactory, qdrant: AsyncQdrantClient
+    h: Harness, factory: SessionFactory
 ) -> None:
-    await prepared_corpus(h, factory, qdrant)
+    author = await make_user(factory)
+    for i in range(ARTICLES):
+        await make_article(
+            factory,
+            [(author, f"Treść artykułu {i}, blok {b}") for b in range(BLOCKS)],
+            title=f"Artykuł {i}",
+        )
     h.app.state.engine = factory.kw["bind"]
     logout_spy = AsyncMock()
     h.app.state.keycloak_admin.logout = logout_spy
